@@ -21,17 +21,17 @@
     </style>
 
     <x-page-header title="Comprobante contable de conteo" icon="journal-text"
-        :subtitle="'DESDE '.Carbon::parse($desde)->format('d/m/Y').' HASTA '.Carbon::parse($hasta)->format('d/m/Y').'. Débitos por la consignación en bancos y otras aplicaciones; crédito a caja por el total consignado.'">
-        @include('informes.partials.filtro-rango', ['ruta' => 'conteos.comprobante.index', 'rutaExportar' => 'conteos.comprobante.exportar'])
+        :subtitle="'DESDE '.Carbon::parse($desde)->format('d/m/Y').' HASTA '.Carbon::parse($hasta)->format('d/m/Y').'. Un comprobante por conteo: débitos por el destino de los fondos y crédito a caja por el total consignado.'">
+        @include('informes.partials.filtro-rango', ['ruta' => 'informes.comprobante-conteo.index', 'rutaExportar' => 'informes.comprobante-conteo.exportar'])
     </x-page-header>
 
     <div class="d-flex flex-wrap gap-2 mb-2 d-print-none">
         <span class="badge {{ $cuadrado ? 'text-bg-success' : 'text-bg-danger' }}">{{ $cuadrado ? 'Sumas iguales' : 'Descuadre' }}</span>
         <span class="badge text-bg-light border">{{ count($periodo['comprobantes']) }} conteo(s)</span>
         @if ($periodo['sin_cuenta'] > 0)
-            <span class="badge text-bg-warning">{{ $periodo['sin_cuenta'] }} línea(s) sin cuenta contable: asígnela en el comprobante del conteo</span>
+            <span class="badge text-bg-warning">{{ $periodo['sin_cuenta'] }} línea(s) sin destino de los fondos: elíjalo en el Cuadre del conteo</span>
         @endif
-        <a href="{{ route('conteos.catalogos') }}#cuentas" class="small ms-auto">Tabla de cuentas, conceptos, terceros y NIT</a>
+        <a href="{{ route('conteos.catalogos') }}" class="small ms-auto">Destinos de los fondos del conteo</a>
     </div>
 
     <div class="table-responsive">
@@ -50,13 +50,13 @@
                 @forelse ($periodo['comprobantes'] as $comprobante)
                     <tr class="cc-conteo">
                         <td colspan="6">
-                            CONTEO No. {{ $comprobante['conteo']->numero }} — {{ $comprobante['conteo']->fecha->format('d/m/Y') }}
-                            <a href="{{ route('conteos.seccion', [$comprobante['conteo'], 'comprobante']) }}" class="small fw-normal ms-2 d-print-none">Asignar cuentas</a>
+                            COMPROBANTE CONTABLE DE CONTEO No. {{ $comprobante['conteo']->numero }} — {{ $comprobante['conteo']->fecha->format('d/m/Y') }}
+                            <a href="{{ route('conteos.seccion', [$comprobante['conteo'], 'gastos']) }}#aplicaciones" class="small fw-normal ms-2 d-print-none">Ver destino de los fondos</a>
                         </td>
                     </tr>
                     @foreach ($comprobante['lineas'] as $linea)
                         <tr @class(['cc-sin-cuenta' => $linea['sin_cuenta']])>
-                            <td>{!! $linea['sin_cuenta'] ? '<span class="text-danger small">SIN CUENTA</span>' : e($linea['cuenta']) !!}</td>
+                            <td>{!! $linea['sin_cuenta'] ? '<span class="text-danger small">SIN DESTINO</span>' : e($linea['cuenta']) !!}</td>
                             <td>{{ $linea['concepto'] }}</td>
                             <td>{{ $linea['tercero'] }}</td>
                             <td>{{ $linea['nit'] }}</td>

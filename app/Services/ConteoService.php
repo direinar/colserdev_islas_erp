@@ -405,28 +405,33 @@ class ConteoService
     }
 
     /**
+     * Destino de los fondos del conteo: cada fila es un destino de la tabla (cuenta, destino,
+     * tercero y NIT en una sola selección) y su valor. Una fila con valor exige el destino.
+     *
      * @param  array<int, mixed>  $filas
      */
     private function guardarAplicaciones(Conteo $conteo, array $filas): void
     {
-        $conteo->aplicaciones()->delete();
-        $comprobante = app(ComprobanteConteoService::class);
+        $validas = [];
 
-        foreach ($filas as $fila) {
-            if (! is_array($fila) || $this->filaVacia($fila, ['conteo_destino_id', 'conteo_tercero_id', 'valor'])) {
+        foreach (array_values($filas) as $posicion => $fila) {
+            if (! is_array($fila) || $this->filaVacia($fila, ['conteo_cuenta_id', 'valor'])) {
                 continue;
             }
 
-            $destino = ($fila['conteo_destino_id'] ?? null) ?: null;
-            $tercero = ($fila['conteo_tercero_id'] ?? null) ?: null;
+            if (! ($fila['conteo_cuenta_id'] ?? null)) {
+                throw ValidationException::withMessages(['aplicaciones.'.$posicion.'.conteo_cuenta_id' => 'Seleccione el destino de los fondos de la fila '.($posicion + 1).'.']);
+            }
 
-            $conteo->aplicaciones()->create([
-                'conteo_destino_id' => $destino,
-                'conteo_tercero_id' => $tercero,
-                // Cuenta del comprobante contable: la elegida o la última usada con el mismo destino y tercero.
-                'conteo_cuenta_id' => ($fila['conteo_cuenta_id'] ?? null) ?: $comprobante->cuentaSugerida($destino ? (int) $destino : null, $tercero ? (int) $tercero : null, $conteo->id),
+            $validas[] = [
+                'conteo_cuenta_id' => (int) $fila['conteo_cuenta_id'],
                 'valor' => NumberParser::money($fila['valor'] ?? null),
-            ]);
+            ];
+        }
+
+        $conteo->aplicaciones()->delete();
+        foreach ($validas as $fila) {
+            $conteo->aplicaciones()->create($fila);
         }
     }
 

@@ -34,6 +34,13 @@ class ComprobanteConteoExcelService
 
         $fila = 4;
         foreach ($periodo['comprobantes'] as $comprobante) {
+            // Un comprobante por conteo, con su No.
+            $fila++;
+            $hoja->setCellValue('A'.$fila, 'COMPROBANTE CONTABLE DE CONTEO No. '.$comprobante['conteo']->numero.' — '.$comprobante['conteo']->fecha->format('d/m/Y'));
+            $hoja->mergeCells("A{$fila}:F{$fila}");
+            $hoja->getStyle("A{$fila}:F{$fila}")->getFont()->setBold(true);
+            $hoja->getStyle("A{$fila}:F{$fila}")->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('F2F2F2');
+
             foreach ($comprobante['lineas'] as $linea) {
                 $fila++;
                 // La cuenta y el NIT como texto, para no perder ceros ni formato.

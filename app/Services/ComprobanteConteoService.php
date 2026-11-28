@@ -6,7 +6,6 @@ use App\Models\Conteo;
 use App\Models\ConteoAplicacion;
 use App\Models\ConteoCuenta;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Comprobante contable del conteo (plantilla "COMPROBANTE DE CONTABILIDAD DE CONTEO"):
@@ -96,50 +95,12 @@ class ComprobanteConteoService
     }
 
     /**
-     * Cuenta sugerida para una línea: la última usada con el mismo destino y tercero, o con el mismo destino.
-     */
-    public function cuentaSugerida(?int $destinoId, ?int $terceroId, ?int $excluirConteoId = null): ?int
-    {
-        if ($destinoId === null) {
-            return null;
-        }
-
-        $base = ConteoAplicacion::query()
-            ->whereNotNull('conteo_cuenta_id')
-            ->where('conteo_destino_id', $destinoId)
-            ->when($excluirConteoId, fn ($query, int $id) => $query->where('conteo_id', '!=', $id))
-            ->latest('id');
-
-        return (clone $base)->where('conteo_tercero_id', $terceroId)->value('conteo_cuenta_id')
-            ?? $base->value('conteo_cuenta_id');
-    }
-
-    /**
-     * Asigna la cuenta contable de cada línea del conteo.
+     * Tabla de DESTINOS DE LOS FONDOS DEL CONTEO, en orden alfabético por destino.
      *
-     * @param  array<int|string, int|string|null>  $cuentas  aplicacion_id => conteo_cuenta_id
-     */
-    public function asignarCuentas(Conteo $conteo, array $cuentas): int
-    {
-        $asignadas = 0;
-
-        DB::transaction(function () use ($conteo, $cuentas, &$asignadas): void {
-            foreach ($conteo->aplicaciones()->get() as $aplicacion) {
-                if (array_key_exists($aplicacion->id, $cuentas)) {
-                    $aplicacion->update(['conteo_cuenta_id' => $cuentas[$aplicacion->id] ?: null]);
-                    $asignadas += $cuentas[$aplicacion->id] ? 1 : 0;
-                }
-            }
-        });
-
-        return $asignadas;
-    }
-
-    /**
      * @return Collection<int, ConteoCuenta>
      */
     public function cuentas(): Collection
     {
-        return ConteoCuenta::query()->orderBy('cuenta')->orderBy('concepto')->get();
+        return ConteoCuenta::query()->orderBy('concepto')->orderBy('cuenta')->get();
     }
 }

@@ -26,11 +26,25 @@ class ConteoAplicacion extends Model
     }
 
     /**
-     * Cuenta contable de la línea en el comprobante del conteo.
+     * Destino de los fondos de la línea (fila de la tabla: cuenta, destino, tercero y NIT).
      */
     public function cuenta()
     {
         return $this->belongsTo(ConteoCuenta::class, 'conteo_cuenta_id');
+    }
+
+    /**
+     * Destino que se muestra: el de la tabla de destinos de los fondos o, en líneas anteriores al
+     * cambio que aún no lo tienen, el destino que se había elegido.
+     */
+    public function nombreDestino(): string
+    {
+        return (string) ($this->cuenta?->concepto ?? $this->destino?->nombre);
+    }
+
+    public function nombreTercero(): string
+    {
+        return (string) ($this->cuenta ? $this->cuenta->tercero : $this->tercero?->nombre);
     }
 
     public function tercero()

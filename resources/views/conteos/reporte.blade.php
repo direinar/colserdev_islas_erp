@@ -103,11 +103,11 @@
         <tr class="total"><td>A CONSIGNAR</td><td class="valor {{ $rojo($resumen['a_consignar']) }}">{{ $pesos($resumen['a_consignar']) }}</td></tr>
     </table>
 
-    <h2>CONSIGNACIÓN EN BANCOS Y OTRAS APLICACIONES</h2>
+    <h2>DESTINO DE LOS FONDOS DEL CONTEO</h2>
     <table>
-        <tr><th>DESTINO</th><th>BANCO / TERCERO</th><th>VALOR</th></tr>
+        <tr><th>DESTINO DE LOS FONDOS</th><th>TERCERO</th><th>VALOR</th></tr>
         @foreach ($conteo->aplicaciones as $aplicacion)
-            <tr><td>{{ $aplicacion->destino?->nombre }}</td><td>{{ $aplicacion->tercero?->nombre }}</td><td class="valor">{{ $pesos($aplicacion->valor) }}</td></tr>
+            <tr><td>{{ $aplicacion->nombreDestino() }}</td><td>{{ $aplicacion->nombreTercero() }}</td><td class="valor">{{ $pesos($aplicacion->valor) }}</td></tr>
         @endforeach
         <tr class="total"><td colspan="2">TOTAL CONSIGNACIONES Y OTROS</td><td class="valor">{{ $pesos($resumen['aplicaciones']) }}</td></tr>
         @if (round($resumen['no_consignado_anterior']) != 0)

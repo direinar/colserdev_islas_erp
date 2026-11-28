@@ -309,13 +309,8 @@
                                         <hr class="dropdown-divider">
                                     </li>
                                     <li>
-                                        <a class="dropdown-item" href="{{ route('conteos.comprobante.index') }}">
-                                            Comprobante contable de conteo
-                                        </a>
-                                    </li>
-                                    <li>
                                         <a class="dropdown-item" href="{{ route('conteos.catalogos') }}">
-                                            Destinos, terceros y cuentas contables
+                                            Destinos de los fondos del conteo
                                         </a>
                                     </li>
                                 </ul>
@@ -402,6 +397,12 @@
                                             <a class="dropdown-item"
                                                 href="{{ route('informes.comprobante-recaudos.index') }}">
                                                 Comprobante contable de recaudos de cartera
+                                            </a>
+                                        </li>
+                                        <li>
+                                            <a class="dropdown-item"
+                                                href="{{ route('informes.comprobante-conteo.index') }}">
+                                                Comprobante contable de conteo
                                             </a>
                                         </li>
                                     @endif

@@ -19,7 +19,7 @@ class ConteoExcelService
 
     public function generar(Conteo $conteo): Spreadsheet
     {
-        $conteo->load(['billetes', 'movimientos', 'consignaciones.turno', 'aplicaciones.destino', 'aplicaciones.tercero']);
+        $conteo->load(['billetes', 'movimientos', 'consignaciones.turno', 'aplicaciones.cuenta', 'aplicaciones.destino', 'aplicaciones.tercero']);
         $resumen = $this->conteos->resumen($conteo);
 
         $libro = new Spreadsheet;
@@ -61,8 +61,8 @@ class ConteoExcelService
                 ['A CONSIGNAR', $resumen['a_consignar']],
             ]);
 
-        $fila = $this->bloque($hoja, $fila, 'CONSIGNACIÓN EN BANCOS Y OTRAS APLICACIONES', ['DESTINO', 'TERCERO', 'VALOR'],
-            $conteo->aplicaciones->map(fn ($a) => [$a->destino?->nombre, $a->tercero?->nombre, (float) $a->valor])->all(), [
+        $fila = $this->bloque($hoja, $fila, 'DESTINO DE LOS FONDOS DEL CONTEO', ['DESTINO DE LOS FONDOS', 'TERCERO', 'VALOR'],
+            $conteo->aplicaciones->map(fn ($a) => [$a->nombreDestino(), $a->nombreTercero(), (float) $a->valor])->all(), [
                 ['TOTAL CONSIGNACIONES Y OTROS', '', $resumen['aplicaciones']],
                 ['DIFERENCIAS NO CONSIGNADAS DE CONTEOS ANTERIORES', ($anterior = $conteo->anterior()) ? 'Conteo No. '.$anterior->numero : '', $resumen['no_consignado_anterior']],
                 ['A CONSIGNAR (cuadre del conteo)', '', $resumen['a_consignar']],

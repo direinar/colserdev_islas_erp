@@ -92,18 +92,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/conteos', [ConteoController::class, 'index'])->name('conteos.index');
         Route::post('/conteos', [ConteoController::class, 'store'])->name('conteos.store');
         Route::get('/conteos/catalogos', [ConteoCatalogoController::class, 'index'])->name('conteos.catalogos');
-        Route::post('/conteos/catalogos/destinos', [ConteoCatalogoController::class, 'guardarDestino'])->name('conteos.destinos.store');
-        Route::put('/conteos/catalogos/destinos/{destino}', [ConteoCatalogoController::class, 'guardarDestino'])->name('conteos.destinos.update');
-        Route::delete('/conteos/catalogos/destinos/{destino}', [ConteoCatalogoController::class, 'eliminarDestino'])->name('conteos.destinos.destroy');
-        Route::post('/conteos/catalogos/terceros', [ConteoCatalogoController::class, 'guardarTercero'])->name('conteos.terceros.store');
-        Route::put('/conteos/catalogos/terceros/{tercero}', [ConteoCatalogoController::class, 'guardarTercero'])->name('conteos.terceros.update');
-        Route::delete('/conteos/catalogos/terceros/{tercero}', [ConteoCatalogoController::class, 'eliminarTercero'])->name('conteos.terceros.destroy');
+        // DESTINOS DE LOS FONDOS DEL CONTEO: cuenta, destino, tercero y NIT de cada destino.
         Route::post('/conteos/catalogos/cuentas', [ConteoCatalogoController::class, 'guardarCuenta'])->name('conteos.cuentas.store');
         Route::put('/conteos/catalogos/cuentas/{cuenta}', [ConteoCatalogoController::class, 'guardarCuenta'])->name('conteos.cuentas.update');
         Route::delete('/conteos/catalogos/cuentas/{cuenta}', [ConteoCatalogoController::class, 'eliminarCuenta'])->name('conteos.cuentas.destroy');
-        // Comprobante contable de conteo (DESDE / HASTA). Antes de /conteos/{conteo}/{seccion}.
-        Route::get('/conteos/comprobante', [ComprobanteConteoController::class, 'index'])->name('conteos.comprobante.index');
-        Route::get('/conteos/comprobante/exportar', [ComprobanteConteoController::class, 'exportar'])->name('conteos.comprobante.exportar');
+        // El comprobante contable de conteo está en Informes → Contables (antes en /conteos/comprobante).
+        Route::redirect('/conteos/comprobante', '/informes/comprobante-conteo');
+        Route::get('/informes/comprobante-conteo', [ComprobanteConteoController::class, 'index'])->name('informes.comprobante-conteo.index');
+        Route::get('/informes/comprobante-conteo/exportar', [ComprobanteConteoController::class, 'exportar'])->name('informes.comprobante-conteo.exportar');
         Route::get('/conteos/{conteo}/reporte', [ConteoController::class, 'reporte'])->name('conteos.reporte');
         Route::get('/conteos/{conteo}/pdf', [ConteoController::class, 'pdf'])->name('conteos.pdf');
         Route::get('/conteos/{conteo}/exportar', [ConteoController::class, 'exportar'])->name('conteos.exportar');

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Conteo;
+use App\Models\ConteoCuenta;
 use App\Models\ConteoDestino;
 use App\Models\ConteoTercero;
 use App\Models\Turno;
@@ -103,14 +104,13 @@ test('el conteo cuadra efectivo, consignaciones internas, gastos, consignaciones
     guardarSeccion($admin, $conteo, 'gastos', ['filas' => [['concepto' => 'FLETES COMBUSTIBLE', 'valor' => '5.000.000']]])
         ->assertSessionHasNoErrors();
 
-    $mayorista = ConteoDestino::query()->where('nombre', 'Abono a Mayorista')->sole();
-    $cuentaByH = ConteoDestino::query()->where('nombre', 'Consigna en Cuenta ByH De:')->sole();
-    $chevron = ConteoTercero::query()->where('nombre', 'Chevron Petroleum Company')->sole();
-    $davivienda = ConteoTercero::query()->where('nombre', 'DAVIVIENDA CTA CTE')->sole();
+    // Destino de los fondos: una sola selección por fila (cuenta, destino, tercero y NIT).
+    $mayorista = ConteoCuenta::query()->where('cuenta', '23050501')->sole();
+    $davivienda = ConteoCuenta::query()->where('cuenta', '11100502')->sole();
 
     guardarSeccion($admin, $conteo, 'gastos', ['aplicaciones' => [
-        ['conteo_destino_id' => $mayorista->id, 'conteo_tercero_id' => $chevron->id, 'valor' => '25.000.000'],
-        ['conteo_destino_id' => $cuentaByH->id, 'conteo_tercero_id' => $davivienda->id, 'valor' => '733.000'],
+        ['conteo_cuenta_id' => $mayorista->id, 'valor' => '25.000.000'],
+        ['conteo_cuenta_id' => $davivienda->id, 'valor' => '733.000'],
     ]])->assertSessionHasNoErrors();
 
     guardarSeccion($admin, $conteo, 'moneda', ['filas' => [['concepto' => 'Cambio a banco', 'valor' => '50.000']], 'saldo_moneda_inicial' => '2.248.100'])
@@ -156,10 +156,11 @@ test('el conteo cuadra efectivo, consignaciones internas, gastos, consignaciones
         ->assertDontSee('Retiros antes del cierre</a>', false);
     $this->actingAs($admin)->get(route('conteos.seccion', [$conteo, 'retiros']))->assertRedirect(route('conteos.seccion', [$conteo, 'efectivo']));
 
-    // La consignación en bancos va en el cuadre del conteo, debajo de gastos y retiros; ya no tiene pestaña.
+    // El destino de los fondos va en el cuadre del conteo, debajo de gastos y retiros; ya no tiene pestaña.
     $this->actingAs($admin)->get(route('conteos.seccion', [$conteo, 'gastos']))
-        ->assertSeeInOrder(['GASTOS Y RETIROS EN ESTE CONTEO', 'CUADRE DE ESTE CONTEO', 'CONSIGNACIÓN EN BANCOS Y OTRAS APLICACIONES', 'TOTAL CONSIGNACIONES Y OTROS'])
-        ->assertSee('name="aplicaciones[0][conteo_destino_id]"', false)
+        ->assertSeeInOrder(['GASTOS Y RETIROS EN ESTE CONTEO', 'CUADRE DE ESTE CONTEO', 'DESTINO DE LOS FONDOS DEL CONTEO', 'TOTAL CONSIGNACIONES Y OTROS'])
+        ->assertSee('name="aplicaciones[0][conteo_cuenta_id]"', false)
+        ->assertDontSee('name="aplicaciones[0][conteo_destino_id]"', false)
         ->assertDontSee('Consignación en bancos</a>', false);
     $this->actingAs($admin)->get(route('conteos.seccion', [$conteo, 'aplicaciones']))->assertRedirect(route('conteos.seccion', [$conteo, 'gastos']).'#aplicaciones');
 
@@ -215,21 +216,29 @@ test('en la planilla el No. de consignacion es obligatorio, solo digitos y no se
     $guardar([['consignacion_no' => '4561', 'consignacion_valor' => '60.000']])->assertSessionHasNoErrors();
 });
 
-test('destinos, bancos y terceros se administran y no se eliminan si ya se usaron en un conteo', function () {
+test('las lineas anteriores al cambio toman su destino de los fondos cuando su destino y tercero lo determinan', function () {
     $admin = User::factory()->create(['role' => User::ROLE_ADMINISTRADOR]);
-
-    $this->actingAs($admin)->post(route('conteos.terceros.store'), ['nombre' => 'BANCO DE BOGOTA', 'tipo' => 'banco'])->assertSessionHasNoErrors();
-    $this->actingAs($admin)->post(route('conteos.destinos.store'), ['nombre' => 'Pago de nómina'])->assertSessionHasNoErrors();
-
-    $usado = ConteoTercero::query()->where('nombre', 'Chevron Petroleum Company')->sole();
     crearConteo($admin);
-    guardarSeccion($admin, Conteo::query()->sole(), 'gastos', ['aplicaciones' => [['conteo_destino_id' => '', 'conteo_tercero_id' => $usado->id, 'valor' => '1.000']]]);
+    $conteo = Conteo::query()->sole();
+    $destino = fn (string $nombre): int => ConteoDestino::query()->where('nombre', $nombre)->value('id');
+    $tercero = fn (string $nombre): int => ConteoTercero::query()->where('nombre', $nombre)->value('id');
 
-    $this->actingAs($admin)->delete(route('conteos.terceros.destroy', $usado))->assertSessionHasErrors('catalogo');
-    $this->actingAs($admin)->delete(route('conteos.terceros.destroy', ConteoTercero::query()->where('nombre', 'BANCO DE BOGOTA')->sole()))->assertSessionHasNoErrors();
+    // Líneas como se guardaban antes: destino y tercero por separado, sin cuenta.
+    $mayorista = $conteo->aplicaciones()->create(['conteo_destino_id' => $destino('Abono a Mayorista'), 'conteo_tercero_id' => $tercero('Chevron Petroleum Company'), 'valor' => 9200000]);
+    $capital = $conteo->aplicaciones()->create(['conteo_destino_id' => $destino('Abono a Crédito - CAPITAL'), 'conteo_tercero_id' => $tercero('BANCO BBVA CTA CTE'), 'valor' => 1200000]);
+    $intereses = $conteo->aplicaciones()->create(['conteo_destino_id' => $destino('Abono a Crédito - INTERESES'), 'valor' => 100000]);
 
-    expect(ConteoTercero::query()->pluck('nombre')->all())->toContain('Chevron Petroleum Company')->not->toContain('BANCO DE BOGOTA')
-        ->and(ConteoDestino::query()->pluck('nombre')->all())->toContain('Pago de nómina');
+    (require database_path('migrations/2026_11_28_090000_destinos_de_los_fondos_del_conteo.php'))->up();
+
+    expect($mayorista->fresh()->cuenta->cuenta)->toBe('23050501')
+        ->and($intereses->fresh()->cuenta->cuenta)->toBe('530520')
+        // CAPITAL con BBVA puede ser Finagro, rotativo o comercial: se elige en el conteo.
+        ->and($capital->fresh()->conteo_cuenta_id)->toBeNull();
+
+    $this->actingAs($admin)->get(route('conteos.seccion', [$conteo, 'gastos']))
+        ->assertSee('Antes: Abono a Crédito - CAPITAL · BANCO BBVA CTA CTE. Elija su destino de los fondos.');
+    $this->actingAs($admin)->get(route('conteos.seccion', [$conteo, 'comprobante']))
+        ->assertSee('1 línea(s) sin destino de los fondos', false);
 });
 
 test('los isleros comparten un solo consecutivo de consignaciones y lo usan en desorden entre planillas', function () {
@@ -331,16 +340,15 @@ test('la diferencia no consignada pasa al siguiente conteo con referencia al con
     $primero = Conteo::query()->sole();
     guardarSeccion($admin, $primero, 'efectivo', ['billetes' => [['denominacion' => '100 MIL', 'valor' => '9.235.000']]]);
     guardarSeccion($admin, $primero, 'consignaciones', ['ultima_consignacion' => '4560']);
-    $destino = ConteoDestino::firstOrCreate(['nombre' => 'Abono a Mayorista']);
-    $tercero = ConteoTercero::firstOrCreate(['nombre' => 'Chevron Petroleum Company'], ['tipo' => 'tercero']);
-    guardarSeccion($admin, $primero, 'gastos', ['aplicaciones' => [['conteo_destino_id' => $destino->id, 'conteo_tercero_id' => $tercero->id, 'valor' => '9.200.000']]]);
+    $destino = ConteoCuenta::query()->where('cuenta', '23050501')->sole();
+    guardarSeccion($admin, $primero, 'gastos', ['aplicaciones' => [['conteo_cuenta_id' => $destino->id, 'valor' => '9.200.000']]]);
 
     expect(app(ConteoService::class)->resumen($primero)['no_consignado'])->toBe(35000.0);
 
     crearConteo($admin, ['fecha' => '2026-10-30']);
     $segundo = Conteo::query()->where('numero', 2)->sole();
     guardarSeccion($admin, $segundo, 'efectivo', ['billetes' => [['denominacion' => '100 MIL', 'valor' => '1.000.000']]]);
-    guardarSeccion($admin, $segundo, 'gastos', ['aplicaciones' => [['conteo_destino_id' => $destino->id, 'conteo_tercero_id' => $tercero->id, 'valor' => '1.035.000']]]);
+    guardarSeccion($admin, $segundo, 'gastos', ['aplicaciones' => [['conteo_cuenta_id' => $destino->id, 'valor' => '1.035.000']]]);
 
     $resumen = app(ConteoService::class)->resumen($segundo);
     expect($resumen['no_consignado_anterior'])->toBe(35000.0)
@@ -395,12 +403,11 @@ test('un exceso consignado (no consignado negativo) no pasa al siguiente conteo'
     $admin = User::factory()->create(['role' => User::ROLE_ADMINISTRADOR]);
     crearConteo($admin);
     $primero = Conteo::query()->sole();
-    $destino = ConteoDestino::firstOrCreate(['nombre' => 'Abono a Mayorista']);
-    $tercero = ConteoTercero::firstOrCreate(['nombre' => 'Chevron Petroleum Company'], ['tipo' => 'tercero']);
+    $destino = ConteoCuenta::query()->where('cuenta', '23050501')->sole();
     guardarSeccion($admin, $primero, 'efectivo', ['billetes' => [['denominacion' => '100 MIL', 'valor' => '1.000.000']]]);
     guardarSeccion($admin, $primero, 'consignaciones', ['ultima_consignacion' => '4560']);
     // Se consignaron 998.000 de más.
-    guardarSeccion($admin, $primero, 'gastos', ['aplicaciones' => [['conteo_destino_id' => $destino->id, 'conteo_tercero_id' => $tercero->id, 'valor' => '1.998.000']]]);
+    guardarSeccion($admin, $primero, 'gastos', ['aplicaciones' => [['conteo_cuenta_id' => $destino->id, 'valor' => '1.998.000']]]);
 
     expect(app(ConteoService::class)->resumen($primero)['no_consignado'])->toBe(-998000.0);
 

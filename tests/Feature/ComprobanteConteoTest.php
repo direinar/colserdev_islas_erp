@@ -2,104 +2,111 @@
 
 use App\Models\Conteo;
 use App\Models\ConteoCuenta;
-use App\Models\ConteoDestino;
-use App\Models\ConteoTercero;
 use App\Models\User;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 beforeEach(function () {
     $this->admin = User::factory()->create(['role' => User::ROLE_ADMINISTRADOR]);
-    $this->destino = fn (string $nombre): int => ConteoDestino::query()->where('nombre', $nombre)->value('id');
-    $this->tercero = fn (string $nombre): int => ConteoTercero::query()->where('nombre', $nombre)->value('id');
-    $this->cuenta = fn (string $cuenta): int => ConteoCuenta::query()->where('cuenta', $cuenta)->value('id');
+    $this->destino = fn (string $cuenta): int => ConteoCuenta::query()->where('cuenta', $cuenta)->value('id');
 });
 
 /**
- * Consignación en bancos del ejemplo de la plantilla (conteo No. 2).
+ * Destino de los fondos del ejemplo de la plantilla (conteo No. 2): una sola selección por fila y su valor.
  *
  * @return list<array<string, mixed>>
  */
-function aplicacionesDelEjemplo(object $test, array $cuentas = []): array
+function destinosDelEjemplo(object $test): array
 {
     return [
-        ['conteo_destino_id' => ($test->destino)('Abono a Mayorista'), 'conteo_tercero_id' => ($test->tercero)('Chevron Petroleum Company'), 'conteo_cuenta_id' => $cuentas[0] ?? '', 'valor' => '9.200.000'],
-        ['conteo_destino_id' => ($test->destino)('Abono a Crédito - CAPITAL'), 'conteo_tercero_id' => ($test->tercero)('BANCO BBVA CTA CTE'), 'conteo_cuenta_id' => $cuentas[1] ?? '', 'valor' => '1.200.000'],
-        ['conteo_destino_id' => ($test->destino)('Abono a Crédito - INTERESES'), 'conteo_tercero_id' => '', 'conteo_cuenta_id' => $cuentas[2] ?? '', 'valor' => '100.000'],
+        ['conteo_cuenta_id' => ($test->destino)('23050501'), 'valor' => '9.200.000'],
+        ['conteo_cuenta_id' => ($test->destino)('210507'), 'valor' => '1.200.000'],
+        ['conteo_cuenta_id' => ($test->destino)('530520'), 'valor' => '100.000'],
     ];
 }
 
-test('el comprobante del conteo debita cada consignacion con su cuenta y acredita caja por el total, como la plantilla', function () {
-    $this->actingAs($this->admin)->post(route('conteos.store'), ['fecha' => '2026-11-17', 'consignacion_anterior' => '100', 'saldo_moneda_inicial' => '0']);
-    $conteo = Conteo::query()->sole();
-    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'gastos']), ['aplicaciones' => aplicacionesDelEjemplo($this)])
+function crearConteoComprobante(object $test, string $fecha, bool $primero = true): Conteo
+{
+    $test->actingAs($test->admin)->post(route('conteos.store'), $primero
+        ? ['fecha' => $fecha, 'consignacion_anterior' => '100', 'saldo_moneda_inicial' => '0']
+        : ['fecha' => $fecha]);
+
+    return Conteo::query()->latest('numero')->first();
+}
+
+test('el destino de los fondos toma la fila completa y el comprobante del conteo sale de ella, como la plantilla', function () {
+    $conteo = crearConteoComprobante($this, '2026-11-17');
+
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'gastos']), ['aplicaciones' => destinosDelEjemplo($this)])
         ->assertSessionHasNoErrors();
 
-    // Sin cuentas todavía: se avisa.
-    $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'comprobante']))
+    // La tabla del destino de los fondos muestra en la fila la cuenta, el tercero y el NIT del destino elegido.
+    $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'gastos']))
         ->assertOk()
-        ->assertSee('COMPROBANTE CONTABLE DEL CONTEO No. 1')
-        ->assertSee('3 línea(s) sin cuenta', false);
+        ->assertSee('DESTINO DE LOS FONDOS DEL CONTEO')
+        ->assertSeeInOrder(['ABONO A CUENTA MAYORISTA', '23050501', 'CHEVRON PETROLEUM COMPANY', '860005223'])
+        ->assertDontSee('BANCO / TERCERO');
 
-    $aplicaciones = $conteo->aplicaciones()->orderBy('id')->pluck('id');
-    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'comprobante']), ['cuentas' => [
-        $aplicaciones[0] => ($this->cuenta)('23050501'),
-        $aplicaciones[1] => ($this->cuenta)('210507'),
-        $aplicaciones[2] => ($this->cuenta)('530520'),
-    ]])->assertSessionHasNoErrors()->assertRedirect(route('conteos.seccion', [$conteo, 'comprobante']));
-
+    // Comprobante del conteo: solo consulta, con el No. del conteo.
     $comprobante = $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'comprobante']))
-        ->assertOk()->assertSee('Sumas iguales')->assertDontSee('sin cuenta')
+        ->assertOk()
+        ->assertSee('COMPROBANTE CONTABLE DE CONTEO No. 1')
+        ->assertSee('Sumas iguales')
+        ->assertDontSee('name="cuentas[', false)
         ->viewData('comprobante');
 
     expect(array_map(fn (array $linea): array => [$linea['cuenta'], $linea['concepto'], $linea['tercero'], $linea['nit'], $linea['debito'], $linea['credito']], $comprobante['lineas']))->toBe([
-        ['23050501', 'ABONO A CUENTA CON CONTEO No.1', 'CHEVRON PETROLEUM COMPANY', '860005223', 9200000.0, 0.0],
+        ['23050501', 'ABONO A CUENTA MAYORISTA CON CONTEO No.1', 'CHEVRON PETROLEUM COMPANY', '860005223', 9200000.0, 0.0],
         ['210507', 'CUOTA CREDITO FINAGRO BBVA CON CONTEO No.1', 'BANCO BBVA', '860003020', 1200000.0, 0.0],
         ['530520', 'INTERESES CREDITO CON CONTEO No.1', 'BANCO BBVA', '860003020', 100000.0, 0.0],
         ['11050501', 'CONTEO No.1', null, null, 0.0, 10500000.0],
     ])
         ->and($comprobante['debito'])->toBe(10500000.0)
         ->and($comprobante['credito'])->toBe(10500000.0);
+
+    // El comprobante ya no se edita desde el conteo.
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'comprobante']), ['cuentas' => []])->assertNotFound();
+
+    // Una fila con valor exige el destino de los fondos.
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'gastos']), ['aplicaciones' => [['conteo_cuenta_id' => '', 'valor' => '5.000']]])
+        ->assertSessionHasErrors(['aplicaciones.0.conteo_cuenta_id' => 'Seleccione el destino de los fondos de la fila 1.']);
+    expect($conteo->aplicaciones()->count())->toBe(3);
 });
 
-test('el siguiente conteo propone la ultima cuenta usada y el anterior sigue aceptando cuentas', function () {
-    $this->actingAs($this->admin)->post(route('conteos.store'), ['fecha' => '2026-11-08', 'consignacion_anterior' => '100', 'saldo_moneda_inicial' => '0']);
-    $primero = Conteo::query()->sole();
-    $cuentas = [($this->cuenta)('23050501'), ($this->cuenta)('210512'), ($this->cuenta)('530520')];
-    $this->actingAs($this->admin)->post(route('conteos.guardar', [$primero, 'gastos']), ['aplicaciones' => aplicacionesDelEjemplo($this, $cuentas)]);
+test('los comprobantes se consultan por rango de fechas en Informes, uno por conteo con su No., en pantalla y en Excel', function () {
+    $primero = crearConteoComprobante($this, '2026-11-08');
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$primero, 'gastos']), ['aplicaciones' => destinosDelEjemplo($this)]);
+    $segundo = crearConteoComprobante($this, '2026-11-17', false);
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$segundo, 'gastos']), ['aplicaciones' => [
+        ['conteo_cuenta_id' => ($this->destino)('11100507'), 'valor' => '2.000.000'],
+    ]]);
 
-    $this->actingAs($this->admin)->post(route('conteos.store'), ['fecha' => '2026-11-17']);
-    $segundo = Conteo::query()->where('numero', 2)->sole();
-    $this->actingAs($this->admin)->post(route('conteos.guardar', [$segundo, 'gastos']), ['aplicaciones' => aplicacionesDelEjemplo($this)])
-        ->assertSessionHasNoErrors();
-
-    expect($segundo->aplicaciones()->orderBy('id')->pluck('conteo_cuenta_id')->all())->toBe($cuentas);
-
-    // El conteo No. 1 ya no se modifica, pero sus cuentas sí se pueden corregir.
-    $primeraLinea = $primero->aplicaciones()->orderBy('id')->first();
-    $this->actingAs($this->admin)->post(route('conteos.guardar', [$primero, 'comprobante']), ['cuentas' => [$primeraLinea->id => ($this->cuenta)('11100507')]])
-        ->assertSessionHasNoErrors();
-    expect($primeraLinea->fresh()->conteo_cuenta_id)->toBe(($this->cuenta)('11100507'));
-
-    // Comprobante del periodo, en pantalla y en Excel.
-    $periodo = $this->actingAs($this->admin)->get(route('conteos.comprobante.index', ['desde' => '2026-11-01', 'hasta' => '2026-11-30']))
-        ->assertOk()->assertSee('CONTEO No. 1')->assertSee('CONTEO No. 2')->assertSee('Sumas iguales')
+    $periodo = $this->actingAs($this->admin)->get(route('informes.comprobante-conteo.index', ['desde' => '2026-11-01', 'hasta' => '2026-11-30']))
+        ->assertOk()
+        ->assertSeeInOrder(['COMPROBANTE CONTABLE DE CONTEO No. 1', 'COMPROBANTE CONTABLE DE CONTEO No. 2'])
+        ->assertSee('Sumas iguales')
         ->viewData('periodo');
-    expect($periodo['debito'])->toBe(21000000.0)->and($periodo['credito'])->toBe(21000000.0);
+    expect($periodo['debito'])->toBe(12500000.0)->and($periodo['credito'])->toBe(12500000.0);
 
-    $respuesta = $this->actingAs($this->admin)->get(route('conteos.comprobante.exportar', ['desde' => '2026-11-01', 'hasta' => '2026-11-30']))
+    // Solo el periodo pedido.
+    expect($this->actingAs($this->admin)->get(route('informes.comprobante-conteo.index', ['desde' => '2026-11-10', 'hasta' => '2026-11-30']))
+        ->viewData('periodo')['comprobantes'])->toHaveCount(1);
+
+    $respuesta = $this->actingAs($this->admin)->get(route('informes.comprobante-conteo.exportar', ['desde' => '2026-11-01', 'hasta' => '2026-11-30']))
         ->assertOk()->assertDownload('comprobante-conteo-2026-11-01-a-2026-11-30.xlsx');
     $archivo = tempnam(sys_get_temp_dir(), 'cc');
     file_put_contents($archivo, $respuesta->streamedContent());
     $valores = collect(IOFactory::load($archivo)->getActiveSheet()->toArray())->flatten()->filter()->values();
     unlink($archivo);
-    expect($valores)->toContain('COMPROBANTE CONTABLE DE CONTEO', '11100507', 'ABONO A CUENTA CON CONTEO No.2', 'SUMAS IGUALES', 'CONTEO No.1');
+    expect($valores)->toContain('COMPROBANTE CONTABLE DE CONTEO', 'COMPROBANTE CONTABLE DE CONTEO No. 2 — 17/11/2026', '11100507', 'CONSIGNACION CTA CORRIENTE BBVA CON CONTEO No.2', 'SUMAS IGUALES');
 
-    // Solo administración.
+    // Está en Informes → Contables; la dirección anterior lleva allí y solo lo ve administración.
+    $this->actingAs($this->admin)->get(route('conteos.index'))->assertSee(route('informes.comprobante-conteo.index'));
+    $this->actingAs($this->admin)->get('/conteos/comprobante')->assertRedirect('/informes/comprobante-conteo');
     $islero = User::factory()->create(['role' => User::ROLE_ISLERO]);
-    $this->actingAs($islero)->get(route('conteos.comprobante.index'))->assertForbidden();
+    $this->actingAs($islero)->get(route('informes.comprobante-conteo.index'))->assertForbidden();
 });
 
-test('la tabla de cuentas se amplia y no se elimina una cuenta ya usada', function () {
+test('la tabla de destinos de los fondos va en orden alfabetico, se amplia y no se elimina un destino ya usado', function () {
     $this->actingAs($this->admin)->post(route('conteos.cuentas.store'), ['cuenta' => '210518', 'concepto' => 'cuota credito vehiculo', 'tercero' => 'Banco de Bogota', 'nit' => '860002964'])
         ->assertSessionHasNoErrors();
     expect(ConteoCuenta::query()->where('cuenta', '210518')->sole())->concepto->toBe('CUOTA CREDITO VEHICULO')->tercero->toBe('BANCO DE BOGOTA');
@@ -107,12 +114,16 @@ test('la tabla de cuentas se amplia y no se elimina una cuenta ya usada', functi
     $this->actingAs($this->admin)->post(route('conteos.cuentas.store'), ['cuenta' => '21-05', 'concepto' => 'X'])->assertSessionHasErrors('cuenta');
     $this->actingAs($this->admin)->post(route('conteos.cuentas.store'), ['cuenta' => '210518', 'concepto' => 'CUOTA CREDITO VEHICULO'])->assertSessionHasErrors('concepto');
 
-    $this->actingAs($this->admin)->post(route('conteos.store'), ['fecha' => '2026-11-17', 'consignacion_anterior' => '100', 'saldo_moneda_inicial' => '0']);
-    $this->actingAs($this->admin)->post(route('conteos.guardar', [Conteo::query()->sole(), 'gastos']), ['aplicaciones' => aplicacionesDelEjemplo($this, [($this->cuenta)('23050501')])]);
+    $this->actingAs($this->admin)->get(route('conteos.catalogos'))
+        ->assertOk()
+        ->assertSee('Destinos de los fondos del conteo')
+        ->assertSeeInOrder(['value="ABONO A CUENTA MAYORISTA"', 'value="ABONO TC BBVA"', 'value="COMISIONES BANCARIAS CREDITO"', 'value="CUOTA CREDITO VEHICULO"'], false)
+        ->assertDontSee('BANCOS Y TERCEROS');
 
-    $this->actingAs($this->admin)->delete(route('conteos.cuentas.destroy', ($this->cuenta)('23050501')))->assertSessionHasErrors('catalogo');
-    $this->actingAs($this->admin)->delete(route('conteos.cuentas.destroy', ($this->cuenta)('210518')))->assertSessionHasNoErrors();
+    $conteo = crearConteoComprobante($this, '2026-11-17');
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'gastos']), ['aplicaciones' => [['conteo_cuenta_id' => ($this->destino)('23050501'), 'valor' => '1.000']]]);
+
+    $this->actingAs($this->admin)->delete(route('conteos.cuentas.destroy', ($this->destino)('23050501')))->assertSessionHasErrors('catalogo');
+    $this->actingAs($this->admin)->delete(route('conteos.cuentas.destroy', ($this->destino)('210518')))->assertSessionHasNoErrors();
     expect(ConteoCuenta::query()->where('cuenta', '210518')->exists())->toBeFalse();
-
-    $this->actingAs($this->admin)->get(route('conteos.catalogos'))->assertOk()->assertSee('TABLA DE CUENTAS, CONCEPTOS, TERCEROS Y NIT');
 });

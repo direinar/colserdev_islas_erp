@@ -3,8 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Conteo;
-use App\Models\ConteoDestino;
-use App\Models\ConteoTercero;
 use App\Services\ComprobanteConteoService;
 use App\Services\ConteoExcelService;
 use App\Services\ConteoService;
@@ -64,7 +62,7 @@ class ConteoController extends Controller
 
         abort_unless(array_key_exists($seccion, Conteo::SECCIONES), 404);
 
-        $conteo->load(['billetes', 'movimientos', 'consignaciones.turno', 'aplicaciones.cuenta', 'aplicaciones.destino', 'aplicaciones.tercero']);
+        $conteo->load(['billetes', 'movimientos', 'consignaciones.turno', 'aplicaciones.cuenta']);
 
         return view('conteos.secciones.'.$seccion, [
             'conteo' => $conteo,
@@ -72,30 +70,19 @@ class ConteoController extends Controller
             'resumen' => $conteos->resumen($conteo),
             'editable' => $conteo->esUltimo(),
             'listaConteos' => Conteo::query()->orderByDesc('numero')->get(['id', 'numero', 'fecha']),
-            'destinos' => ConteoDestino::query()->orderBy('nombre')->get(),
-            'terceros' => ConteoTercero::query()->orderBy('nombre')->get(),
             'fueraDeConsecutivo' => $seccion === 'consignaciones' ? $conteos->fueraDeConsecutivo($conteo) : collect(),
-            'cuentas' => in_array($seccion, ['gastos', 'comprobante'], true) ? $comprobantes->cuentas() : collect(),
+            // Tabla de DESTINOS DE LOS FONDOS DEL CONTEO (cuenta, destino, tercero y NIT).
+            'cuentas' => $seccion === 'gastos' ? $comprobantes->cuentas() : collect(),
             'comprobante' => $seccion === 'comprobante' ? $comprobantes->comprobante($conteo) : null,
         ]);
     }
 
-    public function guardar(Request $request, Conteo $conteo, string $seccion, ConteoService $conteos, ComprobanteConteoService $comprobantes): RedirectResponse
+    public function guardar(Request $request, Conteo $conteo, string $seccion, ConteoService $conteos): RedirectResponse
     {
         abort_unless(array_key_exists($seccion, Conteo::SECCIONES), 404);
 
-        // Las cuentas del comprobante se asignan en cualquier conteo: no cambian sus valores
-        // ni lo que arrastra el siguiente conteo.
-        if ($seccion === 'comprobante') {
-            $validated = $request->validate([
-                'cuentas' => ['required', 'array'],
-                'cuentas.*' => ['nullable', 'integer', 'exists:conteo_cuentas,id'],
-            ]);
-            $comprobantes->asignarCuentas($conteo, $validated['cuentas']);
-
-            return redirect()->route('conteos.seccion', [$conteo, $seccion])
-                ->with('success', 'Cuentas del comprobante contable del conteo No. '.$conteo->numero.' guardadas.');
-        }
+        // El comprobante contable es de solo consulta: sale de los destinos de los fondos.
+        abort_if($seccion === 'comprobante', 404);
 
         $fila = ['nullable', 'string', 'max:30'];
         $reglas = match ($seccion) {
@@ -121,14 +108,12 @@ class ConteoController extends Controller
                 'manuales.*.valor' => $fila,
                 'manuales.*.concepto' => ['nullable', 'string', 'max:200'],
             ],
-            // Cuadre del conteo: gastos y retiros (filas) y consignación en bancos y otras aplicaciones.
+            // Cuadre del conteo: gastos y retiros (filas) y destino de los fondos del conteo.
             'gastos' => [
                 'filas' => ['nullable', 'array'],
                 'filas.*.concepto' => ['nullable', 'string', 'max:200'],
                 'filas.*.valor' => $fila,
                 'aplicaciones' => ['nullable', 'array'],
-                'aplicaciones.*.conteo_destino_id' => ['nullable', 'integer', 'exists:conteo_destinos,id'],
-                'aplicaciones.*.conteo_tercero_id' => ['nullable', 'integer', 'exists:conteo_terceros,id'],
                 'aplicaciones.*.conteo_cuenta_id' => ['nullable', 'integer', 'exists:conteo_cuentas,id'],
                 'aplicaciones.*.valor' => $fila,
             ],
@@ -174,7 +159,7 @@ class ConteoController extends Controller
      */
     private function datosReporte(Conteo $conteo, ConteoService $conteos): array
     {
-        $conteo->load(['billetes', 'movimientos', 'consignaciones.turno', 'aplicaciones.destino', 'aplicaciones.tercero', 'user']);
+        $conteo->load(['billetes', 'movimientos', 'consignaciones.turno', 'aplicaciones.cuenta', 'aplicaciones.destino', 'aplicaciones.tercero', 'user']);
 
         return ['conteo' => $conteo, 'resumen' => $conteos->resumen($conteo)];
     }
