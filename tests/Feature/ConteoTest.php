@@ -191,12 +191,48 @@ test('el conteo siguiente arranca en el ultimo No. y el saldo de moneda del ante
     guardarSeccion($admin, $segundo, 'consignaciones', ['ultima_consignacion' => '4565'])
         ->assertSessionHasErrors(['ultima_consignacion' => 'El último No. de consignación debe ser mayor que el último del conteo anterior (4565).']);
 
-    guardarSeccion($admin, $primero, 'efectivo', ['moneda' => '1'])->assertSessionHasErrors('conteo');
-    expect((float) $primero->fresh()->moneda)->toBe(100000.0);
+    // Conteo cerrado: consignaciones y control de moneda no se modifican; en el cuadre de efectivo
+    // billetes y moneda tampoco (administración solo corrige los retiros).
+    guardarSeccion($admin, $primero, 'consignaciones', ['ultima_consignacion' => '4570'])->assertSessionHasErrors('conteo');
+    guardarSeccion($admin, $primero, 'moneda', ['filas' => []])->assertSessionHasErrors('conteo');
+    guardarSeccion($admin, $primero, 'efectivo', ['moneda' => '1', 'billetes' => []])->assertSessionHasNoErrors();
+    expect((float) $primero->fresh()->moneda)->toBe(100000.0)
+        ->and((float) $primero->billetes()->sum('valor'))->toBe(1000000.0);
 
+    $this->actingAs($admin)->get(route('conteos.seccion', [$primero, 'consignaciones']))
+        ->assertSee('Este conteo ya tiene conteos posteriores: solo se puede');
     $this->actingAs($admin)->get(route('conteos.seccion', [$primero, 'efectivo']))
-        ->assertSee('Este conteo ya tiene conteos posteriores: solo se puede')
-        ->assertDontSee('<i class="bi bi-save" aria-hidden="true"></i> GUARDAR', false);
+        ->assertSee('Conteo cerrado: como administración puede corregir')
+        ->assertSee('name="billetes[0][valor]"', false)
+        ->assertSee('<i class="bi bi-save" aria-hidden="true"></i> GUARDAR', false);
+});
+
+test('en un conteo cerrado administracion corrige retiros, gastos y destino de los fondos', function () {
+    $admin = User::factory()->create(['role' => User::ROLE_GERENTE]);
+    crearConteo($admin);
+    $primero = Conteo::query()->sole();
+    guardarSeccion($admin, $primero, 'efectivo', ['billetes' => [['denominacion' => '100 MIL', 'valor' => '9.000.000']], 'moneda' => '100.000']);
+    crearConteo($admin, ['fecha' => '2026-10-30']);
+    $cuenta = fn (string $numero): int => ConteoCuenta::query()->where('cuenta', $numero)->value('id');
+
+    guardarSeccion($admin, $primero, 'efectivo', ['filas' => [['conteo_cuenta_id' => $cuenta('53051501'), 'valor' => '50.000']]])->assertSessionHasNoErrors();
+    guardarSeccion($admin, $primero, 'gastos', [
+        'filas' => [['conteo_cuenta_id' => $cuenta('530520'), 'valor' => '200.000']],
+        'aplicaciones' => [['conteo_cuenta_id' => $cuenta('23050501'), 'valor' => '8.800.000']],
+    ])->assertSessionHasNoErrors();
+
+    $resumen = app(ConteoService::class)->resumen($primero->fresh());
+    expect($resumen['retiros'])->toBe(50000.0)
+        ->and($resumen['gastos'])->toBe(200000.0)
+        ->and($resumen['aplicaciones'])->toBe(8800000.0)
+        ->and($resumen['no_consignado'])->toBe(0.0)
+        // Billetes y moneda del conteo cerrado no cambian.
+        ->and((float) $primero->billetes()->sum('valor'))->toBe(9000000.0);
+
+    $this->actingAs($admin)->get(route('conteos.seccion', [$primero, 'gastos']))
+        ->assertSee('Conteo cerrado: como administración puede corregir')
+        ->assertSee('name="aplicaciones[0][conteo_cuenta_id]"', false)
+        ->assertDontSee('name="aplicaciones[0][conteo_cuenta_id]" class="form-select form-select-sm destino-fondos" disabled', false);
 });
 
 test('en la planilla el No. de consignacion es obligatorio, solo digitos y no se repite en otra planilla', function () {

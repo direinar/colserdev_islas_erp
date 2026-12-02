@@ -49,7 +49,7 @@ class ConteoController extends Controller
             ->with('success', 'Conteo No. '.$conteo->numero.' creado. Digite el cuadre de efectivo.');
     }
 
-    public function seccion(Conteo $conteo, string $seccion, ConteoService $conteos, ComprobanteConteoService $comprobantes): View|RedirectResponse
+    public function seccion(Request $request, Conteo $conteo, string $seccion, ConteoService $conteos, ComprobanteConteoService $comprobantes): View|RedirectResponse
     {
         // Pestañas que se unieron a otras (enlaces anteriores): los retiros antes del cierre van en
         // el cuadre de efectivo y la consignación en bancos en el cuadre del conteo.
@@ -69,6 +69,8 @@ class ConteoController extends Controller
             'seccion' => $seccion,
             'resumen' => $conteos->resumen($conteo),
             'editable' => $conteo->esUltimo(),
+            // Conteo cerrado: administración corrige retiros, gastos y destino de los fondos.
+            'editableCerrado' => ! $conteo->esUltimo() && in_array($seccion, Conteo::SECCIONES_EDITABLES_CERRADO, true) && $request->user()->isAdministrador(),
             'listaConteos' => Conteo::query()->orderByDesc('numero')->get(['id', 'numero', 'fecha']),
             'fueraDeConsecutivo' => $seccion === 'consignaciones' ? $conteos->fueraDeConsecutivo($conteo) : collect(),
             // Tabla de DESTINOS DE LOS FONDOS DEL CONTEO (cuenta, destino, tercero y NIT).
@@ -127,7 +129,7 @@ class ConteoController extends Controller
 
         $conteos->guardar($conteo, $seccion, $request->validate($reglas, [
             'ultima_consignacion.required' => 'Digite el último No. de consignación de este conteo.',
-        ]));
+        ]), $request->user()->isAdministrador());
 
         return redirect()->route('conteos.seccion', [$conteo, $seccion])
             ->with('success', Conteo::SECCIONES[$seccion].' del conteo No. '.$conteo->numero.' guardado.');

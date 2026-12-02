@@ -80,12 +80,18 @@
     </div>
 @endif
 
-@unless ($editable || $seccion === 'comprobante')
+@if ($editableCerrado ?? false)
+    <div class="alert alert-info" id="conteo-cerrado-editable">
+        <i class="bi bi-unlock-fill" aria-hidden="true"></i> Conteo cerrado: como administración puede corregir
+        {{ $seccion === 'efectivo' ? 'los retiros antes de este cierre (billetes y moneda no se modifican)' : 'los gastos y retiros y el destino de los fondos' }}.
+        Los cambios se reflejan en el comprobante y en lo que pasa a los conteos siguientes.
+    </div>
+@elseif (! $editable && $seccion !== 'comprobante')
     <div class="alert alert-warning">
         <i class="bi bi-lock-fill" aria-hidden="true"></i> Este conteo ya tiene conteos posteriores: solo se puede
         consultar. Los siguientes toman de él el último No. de consignación y el saldo de moneda.
     </div>
-@endunless
+@endif
 
 <div class="card mb-3 conteo-resumen">
     <div class="card-body py-2">

@@ -90,6 +90,8 @@
                         @include('conteos.partials.movimientos-destino', [
                             'tipo' => \App\Models\ConteoMovimiento::TIPO_RETIRO,
                             'id' => 'retiros',
+                            // En un conteo cerrado, administración corrige los retiros.
+                            'editable' => $editable || $editableCerrado,
                             'totalEtiqueta' => 'TOTAL RETIROS',
                             'total' => $resumen['retiros'],
                         ])
@@ -110,7 +112,7 @@
             </div>
         </div>
 
-        @if ($editable)
+        @if ($editable || $editableCerrado)
             <div class="text-end mt-3">
                 <button type="submit" class="btn btn-primary"><i class="bi bi-save" aria-hidden="true"></i> GUARDAR</button>
             </div>

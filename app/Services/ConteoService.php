@@ -192,15 +192,19 @@ class ConteoService
      *
      * @param  array<string, mixed>  $datos
      */
-    public function guardar(Conteo $conteo, string $seccion, array $datos): void
+    public function guardar(Conteo $conteo, string $seccion, array $datos, bool $administracion = false): void
     {
-        if (! $conteo->esUltimo()) {
+        $cerrado = ! $conteo->esUltimo();
+
+        // En un conteo cerrado, administración corrige retiros, gastos y destino de los fondos.
+        if ($cerrado && ! ($administracion && in_array($seccion, Conteo::SECCIONES_EDITABLES_CERRADO, true))) {
             throw ValidationException::withMessages(['conteo' => 'Solo se puede modificar el último conteo: los siguientes toman de él el último No. de consignación y el saldo de moneda.']);
         }
 
-        DB::transaction(function () use ($conteo, $seccion, $datos): void {
+        DB::transaction(function () use ($conteo, $seccion, $datos, $cerrado): void {
             match ($seccion) {
-                'efectivo' => $this->guardarEfectivo($conteo, $datos),
+                // Conteo cerrado: del cuadre de efectivo solo los retiros (billetes y moneda no cambian).
+                'efectivo' => $cerrado ? $this->guardarRetiros($conteo, $datos) : $this->guardarEfectivo($conteo, $datos),
                 'consignaciones' => $this->guardarConsignaciones($conteo, $datos),
                 'gastos' => $this->guardarCuadre($conteo, $datos),
                 'moneda' => $this->guardarMoneda($conteo, $datos),
@@ -245,7 +249,16 @@ class ConteoService
 
         $conteo->update(['moneda' => NumberParser::money($datos['moneda'] ?? null)]);
 
-        // Retiros antes de este cierre: se digitan en la misma pantalla del cuadre de efectivo.
+        $this->guardarRetiros($conteo, $datos);
+    }
+
+    /**
+     * Retiros antes de este cierre: se digitan en la misma pantalla del cuadre de efectivo.
+     *
+     * @param  array<string, mixed>  $datos
+     */
+    private function guardarRetiros(Conteo $conteo, array $datos): void
+    {
         if (array_key_exists('filas', $datos)) {
             $this->guardarMovimientosConDestino($conteo, ConteoMovimiento::TIPO_RETIRO, (array) ($datos['filas'] ?? []), 'retiros antes de este cierre');
         }

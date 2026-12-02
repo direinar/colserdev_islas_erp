@@ -5,6 +5,9 @@
 @section('content')
     @include('conteos.partials.encabezado')
 
+    {{-- En un conteo cerrado, administración corrige gastos y destino de los fondos. --}}
+    @php($editable = $editable || $editableCerrado)
+
     <form method="POST" action="{{ route('conteos.guardar', [$conteo, 'gastos']) }}">
         @csrf
         <div class="row g-3">

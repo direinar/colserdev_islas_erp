@@ -34,6 +34,15 @@ class Conteo extends Model
         'comprobante' => 'Comprobante contable',
     ];
 
+    /**
+     * Submódulos que administración puede corregir en un conteo cerrado: en el cuadre de
+     * efectivo solo los retiros antes de este cierre; en el cuadre del conteo, gastos y retiros y
+     * el destino de los fondos. Lo demás lo arrastran los conteos siguientes y no se modifica.
+     *
+     * @var list<string>
+     */
+    public const SECCIONES_EDITABLES_CERRADO = ['efectivo', 'gastos'];
+
     protected $fillable = [
         'numero',
         'fecha',
