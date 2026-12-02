@@ -61,17 +61,23 @@ class ComprobanteConteoService
             ];
         }
 
-        // Gastos y retiros en este conteo: débito a la cuenta del concepto y crédito a caja por el mismo valor.
-        $gastos = $conteo->movimientos()->with('cuenta')->where('tipo', ConteoMovimiento::TIPO_GASTO)->orderBy('id')->get()
-            ->filter(fn (ConteoMovimiento $gasto): bool => round((float) $gasto->valor, 2) != 0.0);
+        // Gastos y retiros en este conteo, y después los retiros antes de este cierre: débito a la cuenta
+        // del concepto y crédito a caja por el mismo valor.
+        $movimientos = $conteo->movimientos()->with('cuenta')
+            ->whereIn('tipo', [ConteoMovimiento::TIPO_GASTO, ConteoMovimiento::TIPO_RETIRO])
+            ->orderByRaw('tipo = ? desc', [ConteoMovimiento::TIPO_GASTO])
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (ConteoMovimiento $movimiento): bool => round((float) $movimiento->valor, 2) != 0.0);
 
-        foreach ($gastos as $gasto) {
+        foreach ($movimientos as $gasto) {
             $valor = (float) $gasto->valor;
             $cuenta = $gasto->cuenta;
+            $textoAnterior = implode(' - ', array_filter([$gasto->nombre, $gasto->concepto])) ?: 'SIN CONCEPTO';
             $lineas[] = [
                 'aplicacion_id' => null,
                 'cuenta' => $cuenta?->cuenta,
-                'concepto' => ($cuenta?->concepto ?? mb_strtoupper((string) ($gasto->concepto ?: 'SIN CONCEPTO'))).' CON CONTEO No.'.$conteo->numero,
+                'concepto' => ($cuenta?->concepto ?? mb_strtoupper($textoAnterior)).' CON CONTEO No.'.$conteo->numero,
                 'tercero' => $cuenta?->tercero,
                 'nit' => $cuenta?->nit,
                 'debito' => max($valor, 0.0),

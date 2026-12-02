@@ -3,6 +3,7 @@
 use App\Models\Conteo;
 use App\Models\ConteoCuenta;
 use App\Models\User;
+use App\Services\ComprobanteConteoService;
 use App\Services\ConteoService;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
@@ -124,6 +125,16 @@ test('los retiros antes de este cierre se eligen de la misma lista y los anterio
     expect($conteo->movimientos()->where('tipo', 'retiro')->sole())->nombre->toBeNull()->concepto->toBe('COMISIONES BANCARIAS CREDITO - BANCO BBVA')
         ->and(app(ConteoService::class)->resumen($conteo->fresh())['retiros'])->toBe(550000.0);
 
+    // El retiro va al comprobante, después de los gastos: débito a su cuenta y crédito a caja.
+    $conteo->movimientos()->create(['tipo' => 'gasto', 'conteo_cuenta_id' => ($this->destino)('23050501'), 'concepto' => 'ABONO A CUENTA MAYORISTA', 'valor' => 15000]);
+    $comprobante = app(ComprobanteConteoService::class)->comprobante($conteo->fresh());
+    expect(array_map(fn (array $linea): array => [$linea['cuenta'], $linea['concepto'], $linea['debito'], $linea['credito']], $comprobante['lineas']))->toBe([
+        ['23050501', 'ABONO A CUENTA MAYORISTA CON CONTEO No.1', 15000.0, 0.0],
+        ['11050501', 'CONTEO No.1', 0.0, 15000.0],
+        ['53051501', 'COMISIONES BANCARIAS CREDITO CON CONTEO No.1', 550000.0, 0.0],
+        ['11050501', 'CONTEO No.1', 0.0, 550000.0],
+    ]);
+
     $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'efectivo']), ['filas' => [['conteo_cuenta_id' => '', 'valor' => '5.000']]])
         ->assertSessionHasErrors(['filas.0.conteo_cuenta_id' => 'Seleccione el concepto de la fila 1 de retiros antes de este cierre.']);
 
@@ -133,6 +144,7 @@ test('los retiros antes de este cierre se eligen de la misma lista y los anterio
     $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'efectivo']))
         ->assertSee('Antes: CARLOS BELTRAN · PAGO SERVICIO LUZ. Elija su concepto.');
     $this->actingAs($this->admin)->get(route('conteos.reporte', $conteo))->assertSee('CARLOS BELTRAN - PAGO SERVICIO LUZ');
+    expect(collect(app(ComprobanteConteoService::class)->comprobante($conteo->fresh())['lineas'])->firstWhere('cuenta', null)['concepto'])->toBe('CARLOS BELTRAN - PAGO SERVICIO LUZ CON CONTEO No.1');
 });
 
 test('los comprobantes se consultan por rango de fechas en Informes, uno por conteo con su No., en pantalla y en Excel', function () {
