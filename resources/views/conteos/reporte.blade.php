@@ -61,11 +61,11 @@
 
     <h2>RETIROS ANTES DE ESTE CIERRE</h2>
     <table>
-        <tr><th>NOMBRE</th><th>CONCEPTO</th><th>VALOR</th></tr>
+        <tr><th>CONCEPTO</th><th>VALOR</th></tr>
         @foreach ($movimientos(ConteoMovimiento::TIPO_RETIRO) as $retiro)
-            <tr><td>{{ $retiro->nombre }}</td><td>{{ $retiro->concepto }}</td><td class="valor">{{ $pesos($retiro->valor) }}</td></tr>
+            <tr><td>{{ trim(($retiro->nombre ? $retiro->nombre.' - ' : '').$retiro->concepto) }}</td><td class="valor">{{ $pesos($retiro->valor) }}</td></tr>
         @endforeach
-        <tr class="total"><td colspan="2">TOTAL RETIROS</td><td class="valor">{{ $pesos($resumen['retiros']) }}</td></tr>
+        <tr class="total"><td>TOTAL RETIROS</td><td class="valor">{{ $pesos($resumen['retiros']) }}</td></tr>
     </table>
 
     <h2>DETALLE DE NUMERACIÓN DE CONSIGNACIONES DE COMBUSTIBLE</h2>

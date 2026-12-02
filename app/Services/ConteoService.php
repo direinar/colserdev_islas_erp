@@ -217,7 +217,7 @@ class ConteoService
     private function guardarCuadre(Conteo $conteo, array $datos): void
     {
         if (array_key_exists('filas', $datos)) {
-            $this->guardarGastos($conteo, (array) ($datos['filas'] ?? []));
+            $this->guardarMovimientosConDestino($conteo, ConteoMovimiento::TIPO_GASTO, (array) ($datos['filas'] ?? []), 'gastos y retiros');
         }
 
         if (array_key_exists('aplicaciones', $datos)) {
@@ -247,18 +247,18 @@ class ConteoService
 
         // Retiros antes de este cierre: se digitan en la misma pantalla del cuadre de efectivo.
         if (array_key_exists('filas', $datos)) {
-            $this->guardarMovimientos($conteo, ConteoMovimiento::TIPO_RETIRO, (array) ($datos['filas'] ?? []));
+            $this->guardarMovimientosConDestino($conteo, ConteoMovimiento::TIPO_RETIRO, (array) ($datos['filas'] ?? []), 'retiros antes de este cierre');
         }
     }
 
     /**
-     * Gastos y retiros en este conteo: cada fila es un destino de la tabla de destinos de los fondos
-     * y su valor. Una fila con valor exige el concepto. El concepto se guarda también como texto
-     * para el informe y el Excel del conteo.
+     * Gastos y retiros en este conteo y retiros antes de este cierre: cada fila es un destino de la
+     * tabla de destinos de los fondos (DESTINO - TERCERO) y su valor. Una fila con valor exige el
+     * concepto. El concepto se guarda también como texto para el informe y el Excel del conteo.
      *
      * @param  array<int, mixed>  $filas
      */
-    private function guardarGastos(Conteo $conteo, array $filas): void
+    private function guardarMovimientosConDestino(Conteo $conteo, string $tipo, array $filas, string $tabla): void
     {
         $cuentas = ConteoCuenta::query()->get()->keyBy('id');
         $validas = [];
@@ -270,18 +270,18 @@ class ConteoService
 
             $cuenta = $cuentas->get((int) ($fila['conteo_cuenta_id'] ?? 0));
             if ($cuenta === null) {
-                throw ValidationException::withMessages(['filas.'.$posicion.'.conteo_cuenta_id' => 'Seleccione el concepto de la fila '.($posicion + 1).' de gastos y retiros.']);
+                throw ValidationException::withMessages(['filas.'.$posicion.'.conteo_cuenta_id' => 'Seleccione el concepto de la fila '.($posicion + 1).' de '.$tabla.'.']);
             }
 
             $validas[] = [
-                'tipo' => ConteoMovimiento::TIPO_GASTO,
+                'tipo' => $tipo,
                 'conteo_cuenta_id' => $cuenta->id,
                 'concepto' => $cuenta->nombreConTercero(),
                 'valor' => NumberParser::money($fila['valor'] ?? null),
             ];
         }
 
-        $conteo->movimientos()->where('tipo', ConteoMovimiento::TIPO_GASTO)->delete();
+        $conteo->movimientos()->where('tipo', $tipo)->delete();
         foreach ($validas as $fila) {
             $conteo->movimientos()->create($fila);
         }

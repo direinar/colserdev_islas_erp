@@ -40,8 +40,8 @@ class ConteoExcelService
                 ['TOTAL CIERRE', $resumen['total_cierre']],
             ]);
 
-        $fila = $this->bloque($hoja, $fila, 'RETIROS ANTES DE ESTE CIERRE', ['NOMBRE', 'CONCEPTO', 'VALOR'],
-            $this->movimientos($conteo, ConteoMovimiento::TIPO_RETIRO, true), [['TOTAL RETIROS', '', $resumen['retiros']]]);
+        $fila = $this->bloque($hoja, $fila, 'RETIROS ANTES DE ESTE CIERRE', ['CONCEPTO', 'VALOR'],
+            $this->movimientos($conteo, ConteoMovimiento::TIPO_RETIRO, true), [['TOTAL RETIROS', $resumen['retiros']]]);
 
         $fila = $this->bloque($hoja, $fila, 'DETALLE DE NUMERACIÓN DE CONSIGNACIONES DE COMBUSTIBLE', ['No.', 'VALOR', 'PLANILLA / CONCEPTO'],
             [[$resumen['consignacion_anterior'], 'Último del conteo anterior', ''],
@@ -89,8 +89,11 @@ class ConteoExcelService
      */
     private function movimientos(Conteo $conteo, string $tipo, bool $conNombre): array
     {
+        // Retiros: una sola columna CONCEPTO (los anteriores al cambio llevan también el nombre).
         return $conteo->movimientos->where('tipo', $tipo)
-            ->map(fn ($m) => [$conNombre ? $m->nombre : null, $m->concepto, (float) $m->valor])
+            ->map(fn ($m) => $conNombre
+                ? [trim(($m->nombre ? $m->nombre.' - ' : '').$m->concepto), (float) $m->valor]
+                : [null, $m->concepto, (float) $m->valor])
             ->values()
             ->all();
     }

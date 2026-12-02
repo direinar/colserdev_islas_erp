@@ -1,26 +1,28 @@
 {{--
-    GASTOS Y RETIROS EN ESTE CONTEO: el concepto se elige de la misma lista del destino de los fondos
-    (DESTINO - TERCERO). Cada gasto va al comprobante contable de conteo: débito a su cuenta y
-    crédito a caja por el mismo valor.
+    Tabla de movimientos del conteo cuyo concepto se elige de la misma lista del destino de los fondos
+    (DESTINO - TERCERO): GASTOS Y RETIROS EN ESTE CONTEO (los gastos van al comprobante contable de
+    conteo) y RETIROS ANTES DE ESTE CIERRE.
+    Parámetros: $tipo (ConteoMovimiento::TIPO_GASTO | TIPO_RETIRO), $id (prefijo de los ids),
+    $totalEtiqueta y $total.
 --}}
 @php
     $pesosInput = fn ($valor): string => (float) $valor != 0 ? number_format((float) $valor, 0, ',', '.') : '';
-    $gastos = $conteo->movimientos->where('tipo', \App\Models\ConteoMovimiento::TIPO_GASTO)->values();
+    $movimientosTabla = $conteo->movimientos->where('tipo', $tipo)->values();
 
     // Tras un error de validación se muestra lo digitado; si no, lo guardado.
-    $filasGasto = collect(old('filas', $gastos->map(fn ($gasto) => [
-        'conteo_cuenta_id' => $gasto->conteo_cuenta_id,
-        'valor' => $pesosInput($gasto->valor),
-        // Gastos anteriores al cambio, digitados como texto: se muestra lo que decían.
-        'anterior' => $gasto->conteo_cuenta_id ? null : $gasto->concepto,
+    $filasTabla = collect(old('filas', $movimientosTabla->map(fn ($movimiento) => [
+        'conteo_cuenta_id' => $movimiento->conteo_cuenta_id,
+        'valor' => $pesosInput($movimiento->valor),
+        // Filas anteriores al cambio, digitadas como texto: se muestra lo que decían.
+        'anterior' => $movimiento->conteo_cuenta_id ? null : trim(($movimiento->nombre ? $movimiento->nombre.' · ' : '').$movimiento->concepto, ' ·'),
     ])->all()))->values();
-    if ($filasGasto->isEmpty()) {
-        $filasGasto = collect([['conteo_cuenta_id' => null, 'valor' => '', 'anterior' => null]]);
+    if ($filasTabla->isEmpty()) {
+        $filasTabla = collect([['conteo_cuenta_id' => null, 'valor' => '', 'anterior' => null]]);
     }
 @endphp
 
 <div class="table-responsive">
-    <table class="table table-bordered table-sm mb-0 conteo-tabla" id="tabla-gastos">
+    <table class="table table-bordered table-sm mb-0 conteo-tabla" id="tabla-{{ $id }}">
         <thead>
             <tr>
                 <th>CONCEPTO</th>
@@ -31,7 +33,7 @@
             </tr>
         </thead>
         <tbody>
-            @foreach ($filasGasto as $i => $fila)
+            @foreach ($filasTabla as $i => $fila)
                 <tr>
                     <td>
                         <select name="filas[{{ $i }}][conteo_cuenta_id]" class="form-select form-select-sm" @disabled(! $editable) aria-label="Concepto">
@@ -47,15 +49,15 @@
                     <td><input type="text" name="filas[{{ $i }}][valor]" class="form-control form-control-sm text-end"
                             inputmode="decimal" value="{{ $fila['valor'] ?? '' }}" @disabled(! $editable) aria-label="Valor"></td>
                     @if ($editable)
-                        <td class="text-center"><button type="button" class="btn btn-sm btn-danger quitar-gasto" aria-label="Quitar fila">×</button></td>
+                        <td class="text-center"><button type="button" class="btn btn-sm btn-danger quitar-{{ $id }}" aria-label="Quitar fila">×</button></td>
                     @endif
                 </tr>
             @endforeach
         </tbody>
         <tfoot>
             <tr class="total">
-                <td class="text-end">TOTAL GASTOS</td>
-                <td class="text-end">{{ number_format((float) $resumen['gastos'], 0, ',', '.') }}</td>
+                <td class="text-end">{{ $totalEtiqueta }}</td>
+                <td class="text-end">{{ number_format((float) $total, 0, ',', '.') }}</td>
                 @if ($editable)
                     <td></td>
                 @endif
@@ -66,15 +68,15 @@
 
 @if ($editable)
     <div class="mt-2">
-        <button type="button" class="btn btn-sm btn-outline-primary" id="agregar-gasto">+ AGREGAR FILA</button>
+        <button type="button" class="btn btn-sm btn-outline-primary" id="agregar-{{ $id }}">+ AGREGAR FILA</button>
     </div>
 
     <script>
         (function() {
-            const cuerpo = document.querySelector('#tabla-gastos tbody');
+            const cuerpo = document.querySelector('#tabla-{{ $id }} tbody');
             let siguiente = cuerpo.querySelectorAll('tr').length;
 
-            document.getElementById('agregar-gasto').addEventListener('click', function() {
+            document.getElementById('agregar-{{ $id }}').addEventListener('click', function() {
                 const nueva = cuerpo.querySelector('tr').cloneNode(true);
                 nueva.querySelectorAll('input, select').forEach(campo => {
                     campo.name = campo.name.replace(/filas\[\d+\]/, 'filas[' + siguiente + ']');
@@ -88,7 +90,7 @@
             });
 
             cuerpo.addEventListener('click', function(event) {
-                const quitar = event.target.closest('.quitar-gasto');
+                const quitar = event.target.closest('.quitar-{{ $id }}');
                 if (!quitar) return;
                 if (cuerpo.querySelectorAll('tr').length > 1) {
                     quitar.closest('tr').remove();

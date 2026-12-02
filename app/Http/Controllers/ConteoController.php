@@ -72,7 +72,7 @@ class ConteoController extends Controller
             'listaConteos' => Conteo::query()->orderByDesc('numero')->get(['id', 'numero', 'fecha']),
             'fueraDeConsecutivo' => $seccion === 'consignaciones' ? $conteos->fueraDeConsecutivo($conteo) : collect(),
             // Tabla de DESTINOS DE LOS FONDOS DEL CONTEO (cuenta, destino, tercero y NIT).
-            'cuentas' => $seccion === 'gastos' ? $comprobantes->cuentas() : collect(),
+            'cuentas' => in_array($seccion, ['efectivo', 'gastos'], true) ? $comprobantes->cuentas() : collect(),
             'comprobante' => $seccion === 'comprobante' ? $comprobantes->comprobante($conteo) : null,
         ]);
     }
@@ -91,10 +91,9 @@ class ConteoController extends Controller
                 'billetes.*.denominacion' => ['nullable', Rule::in(Conteo::DENOMINACIONES)],
                 'billetes.*.valor' => $fila,
                 'moneda' => $fila,
-                // Retiros antes de este cierre (misma pantalla).
+                // Retiros antes de este cierre (misma pantalla): concepto de la lista del destino de los fondos.
                 'filas' => ['nullable', 'array'],
-                'filas.*.nombre' => ['nullable', 'string', 'max:120'],
-                'filas.*.concepto' => ['nullable', 'string', 'max:200'],
+                'filas.*.conteo_cuenta_id' => ['nullable', 'integer', 'exists:conteo_cuentas,id'],
                 'filas.*.valor' => $fila,
             ],
             'consignaciones' => [

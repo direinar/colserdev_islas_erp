@@ -92,9 +92,10 @@ test('el conteo cuadra efectivo, consignaciones internas, gastos, consignaciones
         ],
         'moneda' => '209.800',
         // Retiros antes de este cierre: en la misma pantalla del cuadre de efectivo.
+        // Retiros: concepto de la lista del destino de los fondos (DESTINO - TERCERO).
         'filas' => [
-            ['nombre' => 'Carlos', 'concepto' => 'Cambio', 'valor' => '100.000'],
-            ['nombre' => '', 'concepto' => '', 'valor' => ''],
+            ['conteo_cuenta_id' => ConteoCuenta::query()->where('cuenta', '11100507')->value('id'), 'valor' => '100.000'],
+            ['conteo_cuenta_id' => '', 'valor' => ''],
         ],
     ])->assertSessionHasNoErrors();
 
@@ -153,7 +154,9 @@ test('el conteo cuadra efectivo, consignaciones internas, gastos, consignaciones
 
     // Los retiros antes del cierre van en el cuadre de efectivo, con RETIROS y TOTAL CIERRE; ya no tienen pestaña.
     $this->actingAs($admin)->get(route('conteos.seccion', [$conteo, 'efectivo']))
-        ->assertSeeInOrder(['CUADRE DE EFECTIVO', 'SUB TOTAL', 'RETIROS ANTES DE ESTE CIERRE', 'Carlos', 'TOTAL RETIROS', 'TOTAL CIERRE', '31.042.800'])
+        ->assertSeeInOrder(['CUADRE DE EFECTIVO', 'SUB TOTAL', 'RETIROS ANTES DE ESTE CIERRE', 'name="filas[0][conteo_cuenta_id]"', 'TOTAL RETIROS', 'TOTAL CIERRE', '31.042.800'], false)
+        ->assertSee('>CONSIGNACION CTA CORRIENTE BBVA - GENERAL</option>', false)
+        ->assertDontSee('name="filas[0][nombre]"', false)
         ->assertDontSee('Retiros antes del cierre</a>', false);
     $this->actingAs($admin)->get(route('conteos.seccion', [$conteo, 'retiros']))->assertRedirect(route('conteos.seccion', [$conteo, 'efectivo']));
 

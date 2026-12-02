@@ -87,9 +87,9 @@
                     <div class="card-header fw-bold">RETIROS ANTES DE ESTE CIERRE</div>
                     <div class="card-body">
                         <p class="small text-muted mb-2">Dinero que se retiró antes de este conteo. Su total se suma al TOTAL CIERRE.</p>
-                        @include('conteos.partials.filas', [
-                            'filas' => $conteo->movimientos->where('tipo', \App\Models\ConteoMovimiento::TIPO_RETIRO),
-                            'columnas' => ['nombre' => 'NOMBRE', 'concepto' => 'CONCEPTO'],
+                        @include('conteos.partials.movimientos-destino', [
+                            'tipo' => \App\Models\ConteoMovimiento::TIPO_RETIRO,
+                            'id' => 'retiros',
                             'totalEtiqueta' => 'TOTAL RETIROS',
                             'total' => $resumen['retiros'],
                         ])

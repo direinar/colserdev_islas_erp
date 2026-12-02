@@ -3,6 +3,7 @@
 use App\Models\Conteo;
 use App\Models\ConteoCuenta;
 use App\Models\User;
+use App\Services\ConteoService;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 
 beforeEach(function () {
@@ -110,6 +111,28 @@ test('los gastos se eligen de la lista del destino de los fondos y van al compro
     $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'gastos']))->assertSee('Antes: PAGO DE FLETE. Elija su concepto.');
     $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'comprobante']))
         ->assertSee('PAGO DE FLETE CON CONTEO No.1')->assertSee('1 línea(s) sin destino de los fondos', false);
+});
+
+test('los retiros antes de este cierre se eligen de la misma lista y los anteriores se muestran para elegir su concepto', function () {
+    $conteo = crearConteoComprobante($this, '2026-11-23');
+
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'efectivo']), [
+        'billetes' => [['denominacion' => '100 MIL', 'valor' => '1.000.000']],
+        'filas' => [['conteo_cuenta_id' => ($this->destino)('53051501'), 'valor' => '550.000']],
+    ])->assertSessionHasNoErrors();
+
+    expect($conteo->movimientos()->where('tipo', 'retiro')->sole())->nombre->toBeNull()->concepto->toBe('COMISIONES BANCARIAS CREDITO - BANCO BBVA')
+        ->and(app(ConteoService::class)->resumen($conteo->fresh())['retiros'])->toBe(550000.0);
+
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'efectivo']), ['filas' => [['conteo_cuenta_id' => '', 'valor' => '5.000']]])
+        ->assertSessionHasErrors(['filas.0.conteo_cuenta_id' => 'Seleccione el concepto de la fila 1 de retiros antes de este cierre.']);
+
+    // Retiro anterior al cambio (nombre y concepto digitados).
+    $conteo->movimientos()->where('tipo', 'retiro')->update(['conteo_cuenta_id' => null, 'nombre' => 'CARLOS BELTRAN', 'concepto' => 'PAGO SERVICIO LUZ']);
+    $this->flushSession();
+    $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'efectivo']))
+        ->assertSee('Antes: CARLOS BELTRAN · PAGO SERVICIO LUZ. Elija su concepto.');
+    $this->actingAs($this->admin)->get(route('conteos.reporte', $conteo))->assertSee('CARLOS BELTRAN - PAGO SERVICIO LUZ');
 });
 
 test('los comprobantes se consultan por rango de fechas en Informes, uno por conteo con su No., en pantalla y en Excel', function () {
