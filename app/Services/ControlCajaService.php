@@ -43,6 +43,7 @@ class ControlCajaService
     public function __construct(
         private KardexInventarioService $kardex,
         private CuadreTurnoService $cuadre,
+        private MovimientosAdicionalesService $adicionales,
     ) {}
 
     /**
@@ -236,6 +237,12 @@ class ControlCajaService
         // predomina el sobrante, va al crédito.
         $neto = array_sum(array_column($lineas, 'debito')) - array_sum(array_column($lineas, 'credito'));
         array_splice($lineas, 4, 0, [$linea('faltantes_sobrantes', 'FALTANTES/SOBRANTES', max(-$neto, 0), max($neto, 0), self::TERCERO_GENERAL)]);
+
+        // Movimientos con las cuentas agregadas: van al final y cuadran entre sí (no tocan FALTANTES/SOBRANTES).
+        foreach ($this->adicionales->lineas('ventas', $desde, $hasta) as $adicional) {
+            unset($adicional['fecha']);
+            $lineas[] = $adicional;
+        }
 
         $lineas = array_values(array_map(
             TerceroComprobante::aplicar(...),

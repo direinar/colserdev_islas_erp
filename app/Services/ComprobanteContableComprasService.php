@@ -23,7 +23,10 @@ use Illuminate\Support\Collection;
  */
 class ComprobanteContableComprasService
 {
-    public function __construct(private MargenMayoristaService $margenMayorista) {}
+    public function __construct(
+        private MargenMayoristaService $margenMayorista,
+        private MovimientosAdicionalesService $adicionales,
+    ) {}
 
     /**
      * @return array{
@@ -39,6 +42,7 @@ class ComprobanteContableComprasService
         $lineas = $this->combustibles($cuentas, $desde, $hasta)
             ->concat($this->canastilla($cuentas, $desde, $hasta))
             ->concat($this->descuentosCompras($cuentas, $desde, $hasta))
+            ->concat($this->adicionales->lineas('compras', $desde, $hasta))
             ->map(TerceroComprobante::aplicar(...))
             ->values()
             ->all();

@@ -80,6 +80,7 @@
                     $rutaGuardar = ['compras' => 'informes.comprobante-contable-compras.cuentas', 'ventas' => 'informes.comprobante-ventas.cuentas', 'recaudos' => 'informes.comprobante-recaudos.cuentas'][$pestana];
                     $rutaInforme = ['compras' => 'informes.comprobante-contable-compras.index', 'ventas' => 'informes.comprobante-ventas.index', 'recaudos' => 'informes.comprobante-recaudos.index'][$pestana];
                 @endphp
+                <h2 class="h6 fw-bold mb-2">CUENTAS FIJAS DEL COMPROBANTE</h2>
                 <form method="POST" action="{{ route($rutaGuardar) }}">
                     @csrf
                     <input type="hidden" name="volver" value="cuentas">
@@ -121,6 +122,102 @@
                         </span>
                     </div>
                 </form>
+
+                {{-- Cuentas agregadas: se eligen en el comprobante para registrar movimientos con ellas. --}}
+                <hr class="my-4">
+                <h2 class="h6 fw-bold mb-2" id="cuentas-agregadas">CUENTAS AGREGADAS</h2>
+                <form method="POST" action="{{ route('informes.cuentas-adicionales.store', $pestana) }}" class="row g-2 mb-3">
+                    @csrf
+                    <div class="col-6 col-md-2"><input type="text" name="cuenta" class="form-control form-control-sm" inputmode="numeric" maxlength="20" required placeholder="No. de cuenta" aria-label="No. de cuenta"></div>
+                    <div class="col-6 col-md-4"><input type="text" name="concepto" class="form-control form-control-sm" maxlength="150" required placeholder="Concepto" aria-label="Concepto"></div>
+                    <div class="col-6 col-md-3"><input type="text" name="tercero" class="form-control form-control-sm" maxlength="120" placeholder="Tercero" aria-label="Tercero"></div>
+                    <div class="col-4 col-md-2"><input type="text" name="nit" class="form-control form-control-sm" maxlength="30" placeholder="NIT" aria-label="NIT"></div>
+                    <div class="col-2 col-md-1"><button type="submit" class="btn btn-sm btn-primary w-100 text-nowrap">+ AGREGAR</button></div>
+                </form>
+                <div class="table-responsive">
+                    <table class="table table-bordered table-sm mb-0 cc-cuentas">
+                        <thead>
+                            <tr><th class="cc-col-cuenta">No. DE CUENTA</th><th>CONCEPTO</th><th>TERCERO</th><th class="cc-col-nit">NIT</th><th>USOS</th><th style="width:9rem;"></th></tr>
+                        </thead>
+                        <tbody>
+                            @forelse ($datos['adicionales']->get($pestana, collect()) as $adicional)
+                                <tr>
+                                    <td><input type="text" name="cuenta" form="adicional-{{ $adicional->id }}" class="form-control form-control-sm" value="{{ $adicional->cuenta }}" maxlength="20" required aria-label="No. de cuenta"></td>
+                                    <td><input type="text" name="concepto" form="adicional-{{ $adicional->id }}" class="form-control form-control-sm" value="{{ $adicional->concepto }}" maxlength="150" required aria-label="Concepto"></td>
+                                    <td><input type="text" name="tercero" form="adicional-{{ $adicional->id }}" class="form-control form-control-sm" value="{{ $adicional->tercero }}" maxlength="120" aria-label="Tercero"></td>
+                                    <td><input type="text" name="nit" form="adicional-{{ $adicional->id }}" class="form-control form-control-sm" value="{{ $adicional->nit }}" maxlength="30" aria-label="NIT"></td>
+                                    <td class="text-center small">{{ $adicional->movimientos_count ?: '—' }}</td>
+                                    <td class="text-center text-nowrap">
+                                        <form method="POST" action="{{ route('informes.cuentas-adicionales.update', $adicional) }}" id="adicional-{{ $adicional->id }}" class="d-inline">
+                                            @csrf
+                                            @method('PUT')
+                                            <button type="submit" class="btn btn-sm btn-outline-primary">Guardar</button>
+                                        </form>
+                                        @if ($adicional->movimientos_count === 0)
+                                            <form method="POST" action="{{ route('informes.cuentas-adicionales.destroy', $adicional) }}" class="d-inline"
+                                                onsubmit="return confirm('¿Eliminar esta cuenta del comprobante?');">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="btn btn-sm btn-danger" aria-label="Eliminar">×</button>
+                                            </form>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @empty
+                                <tr><td colspan="6" class="text-center text-muted py-3">Sin cuentas agregadas.</td></tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+                <p class="small text-muted mt-2 mb-0">
+                    Para que una cuenta agregada salga en el comprobante, regístrele el valor en
+                    <a href="{{ route($rutaInforme) }}#movimientos-adicionales">el comprobante</a> (tarjeta MOVIMIENTOS CON CUENTAS AGREGADAS),
+                    con su contrapartida. Una cuenta con movimientos no se elimina.
+                </p>
+
+                @if ($pestana === 'compras')
+                    {{-- Convenio de mayorista: % y margen por galón; el resultado va a DESCUENTOS COMPRAS. --}}
+                    @php($porcentajeTexto = fn ($valor): string => rtrim(rtrim(number_format((float) $valor, 4, ',', '.'), '0'), ','))
+                    <hr class="my-4">
+                    <h2 class="h6 fw-bold mb-2" id="margen-mayorista">MARGEN MAYORISTA (DESCUENTOS COMPRAS)</h2>
+                    <p class="small text-muted mb-2">Galones comprados × % mayorista × margen por galón. Cada factura se liquida con los valores vigentes en su fecha. El % se escribe como fracción: 0,3 = 30 %.</p>
+                    <form method="POST" action="{{ route('informes.margen-mayorista.parametros') }}" class="row g-2 mb-3">
+                        @csrf
+                        <input type="hidden" name="volver" value="cuentas">
+                        <div class="col-6 col-md-3"><input type="date" name="vigente_desde" class="form-control form-control-sm" required aria-label="Vigente desde"></div>
+                        <div class="col-6 col-md-3"><input type="text" name="porcentaje" class="form-control form-control-sm text-end" inputmode="decimal" maxlength="20" required placeholder="% mayorista (0,3)" aria-label="% mayorista"></div>
+                        <div class="col-6 col-md-3"><input type="text" name="margen" class="form-control form-control-sm text-end" inputmode="decimal" maxlength="20" required placeholder="Margen por galón (585,71)" aria-label="Margen por galón"></div>
+                        <div class="col-6 col-md-3"><button type="submit" class="btn btn-sm btn-primary w-100 text-nowrap">+ AGREGAR VIGENCIA</button></div>
+                    </form>
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-sm mb-0 cc-cuentas">
+                            <thead>
+                                <tr><th>VIGENTE DESDE</th><th>% MAYORISTA</th><th>MARGEN POR GALÓN</th><th style="width:9rem;"></th></tr>
+                            </thead>
+                            <tbody>
+                                @forelse ($datos['margen'] as $parametro)
+                                    <tr>
+                                        <td class="text-center">{{ $parametro->vigente_desde->format('d/m/Y') }}</td>
+                                        <td><input type="text" name="porcentaje" form="margen-{{ $parametro->id }}" class="form-control form-control-sm text-end" inputmode="decimal"
+                                                value="{{ $porcentajeTexto($parametro->porcentaje) }}" maxlength="20" required aria-label="% mayorista"></td>
+                                        <td><input type="text" name="margen" form="margen-{{ $parametro->id }}" class="form-control form-control-sm text-end" inputmode="decimal"
+                                                value="{{ number_format((float) $parametro->margen, 2, ',', '') }}" maxlength="20" required aria-label="Margen por galón"></td>
+                                        <td class="text-center">
+                                            <form method="POST" action="{{ route('informes.margen-mayorista.parametros') }}" id="margen-{{ $parametro->id }}">
+                                                @csrf
+                                                <input type="hidden" name="volver" value="cuentas">
+                                                <input type="hidden" name="vigente_desde" value="{{ $parametro->vigente_desde->format('Y-m-d') }}">
+                                                <button type="submit" class="btn btn-sm btn-outline-primary">Guardar</button>
+                                            </form>
+                                        </td>
+                                    </tr>
+                                @empty
+                                    <tr><td colspan="4" class="text-center text-muted py-3">Sin margen registrado.</td></tr>
+                                @endforelse
+                            </tbody>
+                        </table>
+                    </div>
+                @endif
             @elseif ($pestana === 'bancos')
                 <form method="POST" action="{{ route('informes.comprobante-recaudos.cuentas') }}">
                     @csrf
@@ -245,7 +342,7 @@
         // Buscador: oculta las filas que no contienen el texto (también lo digitado en los campos).
         document.getElementById('buscar-cuenta')?.addEventListener('input', function () {
             const texto = this.value.trim().toLowerCase();
-            document.querySelectorAll('#tabla-cuentas tbody tr').forEach(function (fila) {
+            document.querySelectorAll('.cc-cuentas tbody tr').forEach(function (fila) {
                 const contenido = (fila.textContent + ' ' + Array.from(fila.querySelectorAll('input, select')).map(campo => campo.value + ' ' + (campo.selectedOptions?.[0]?.text || '')).join(' ')).toLowerCase();
                 fila.hidden = texto !== '' && ! contenido.includes(texto);
             });

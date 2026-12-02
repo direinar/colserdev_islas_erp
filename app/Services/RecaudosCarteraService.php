@@ -22,6 +22,8 @@ class RecaudosCarteraService
 
     public const CONCEPTO_ADMIN = 'Recaudo por Admón';
 
+    public function __construct(private MovimientosAdicionalesService $adicionales) {}
+
     /**
      * Informe de recaudos de cartera: los recaudos del periodo y su total.
      *
@@ -55,7 +57,7 @@ class RecaudosCarteraService
         $bancos = Banco::query()->orderBy('name')->get();
 
         return [
-            'comprobante' => $this->comprobante($this->recaudos($desde, $hasta), $cuentas, $bancos),
+            'comprobante' => $this->comprobante($this->recaudos($desde, $hasta), $cuentas, $bancos, $desde, $hasta),
             'cuentas' => $cuentas,
             'bancos' => $bancos,
         ];
@@ -120,7 +122,7 @@ class RecaudosCarteraService
      * @param  Collection<int, Banco>  $bancos
      * @return array{lineas: list<array{cuenta: string, nombre: string, nit: string, debito: float, credito: float}>, debito: float, credito: float, diferencia: float}
      */
-    private function comprobante(Collection $recaudos, Collection $cuentas, Collection $bancos): array
+    private function comprobante(Collection $recaudos, Collection $cuentas, Collection $bancos, string $desde, string $hasta): array
     {
         $cuentaCartera = (string) $cuentas->get(ComprobanteRecaudoCuenta::CARTERA_CLIENTES)?->cuenta;
         $lineas = [];
@@ -168,6 +170,17 @@ class RecaudosCarteraService
                 'nit' => $recaudo['nit'],
                 'debito' => 0.0,
                 'credito' => $recaudo['valor'],
+            ];
+        }
+
+        // Movimientos con las cuentas agregadas: cuenta agregada y contrapartida, cuadradas entre sí.
+        foreach ($this->adicionales->lineas('recaudos', $desde, $hasta) as $adicional) {
+            $lineas[] = [
+                'cuenta' => $adicional['cuenta'],
+                'nombre' => $adicional['tercero'] !== '' ? $adicional['tercero'] : $adicional['concepto'],
+                'nit' => $adicional['nit'],
+                'debito' => $adicional['debito'],
+                'credito' => $adicional['credito'],
             ];
         }
 

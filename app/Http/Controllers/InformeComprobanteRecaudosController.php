@@ -6,6 +6,7 @@ use App\Concerns\ResuelveRangoFechas;
 use App\Models\Banco;
 use App\Models\ComprobanteRecaudoCuenta;
 use App\Services\ComprobanteRecaudosExcelService;
+use App\Services\MovimientosAdicionalesService;
 use App\Services\RecaudosCarteraService;
 use App\Support\DescargaExcel;
 use Illuminate\Http\RedirectResponse;
@@ -22,14 +23,14 @@ class InformeComprobanteRecaudosController extends Controller
 {
     use ResuelveRangoFechas;
 
-    public function index(Request $request, RecaudosCarteraService $recaudos): View
+    public function index(Request $request, RecaudosCarteraService $recaudos, MovimientosAdicionalesService $adicionales): View
     {
         [$desde, $hasta] = $this->rango($request);
 
         return view('informes.comprobante-recaudos.index', [
             'desde' => $desde,
             'hasta' => $hasta,
-        ] + $recaudos->comprobanteRecaudos($desde, $hasta));
+        ] + $recaudos->comprobanteRecaudos($desde, $hasta) + $adicionales->paraVista('recaudos', $desde, $hasta));
     }
 
     public function exportar(Request $request, ComprobanteRecaudosExcelService $excel): StreamedResponse

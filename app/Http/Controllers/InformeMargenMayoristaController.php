@@ -60,6 +60,11 @@ class InformeMargenMayoristaController extends Controller
             ?? new MargenMayorista(['vigente_desde' => $request->input('vigente_desde')]);
         $parametro->fill(['porcentaje' => $porcentaje, 'margen' => $margen])->save();
 
+        if ($request->input('volver') === 'cuentas') {
+            return redirect()->route('informes.cuentas-contables.index', ['pestana' => 'compras'])
+                ->with('success', 'Parámetros del convenio de mayorista guardados correctamente.');
+        }
+
         return redirect()->route('informes.margen-mayorista.index', $request->only('desde', 'hasta'))
             ->with('success', 'Parámetros del convenio de mayorista guardados correctamente.');
     }

@@ -191,4 +191,6 @@
             </div>
         </div>
     </div>
+
+    @include('informes.partials.movimientos-adicionales', ['comprobanteClave' => 'ventas'])
 @endsection

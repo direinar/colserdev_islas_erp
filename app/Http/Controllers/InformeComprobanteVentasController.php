@@ -6,6 +6,7 @@ use App\Concerns\ResuelveRangoFechas;
 use App\Models\ComprobanteVentaCuenta;
 use App\Services\ComprobanteVentasExcelService;
 use App\Services\ControlCajaService;
+use App\Services\MovimientosAdicionalesService;
 use App\Support\DescargaExcel;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,14 +22,14 @@ class InformeComprobanteVentasController extends Controller
 {
     use ResuelveRangoFechas;
 
-    public function index(Request $request, ControlCajaService $controlCaja): View
+    public function index(Request $request, ControlCajaService $controlCaja, MovimientosAdicionalesService $adicionales): View
     {
         [$desde, $hasta] = $this->rango($request);
 
         return view('informes.comprobante-ventas.index', [
             'desde' => $desde,
             'hasta' => $hasta,
-        ] + $controlCaja->comprobanteVentas($desde, $hasta));
+        ] + $controlCaja->comprobanteVentas($desde, $hasta) + $adicionales->paraVista('ventas', $desde, $hasta));
     }
 
     public function exportar(Request $request, ComprobanteVentasExcelService $excel): StreamedResponse

@@ -4,9 +4,11 @@ namespace App\Services;
 
 use App\Models\Banco;
 use App\Models\ComprobanteCompraCuenta;
+use App\Models\ComprobanteCuentaAdicional;
 use App\Models\ComprobanteRecaudoCuenta;
 use App\Models\ComprobanteVentaCuenta;
 use App\Models\ConteoCuenta;
+use App\Models\MargenMayorista;
 use App\Models\Nomina\CuentaContableNomina;
 
 /**
@@ -58,6 +60,10 @@ class CuentasComprobantesService
             'bancos' => Banco::query()->orderBy('name')->get(),
             'conteo' => ConteoCuenta::query()->withCount(['aplicaciones', 'movimientos'])->orderBy('concepto')->orderBy('cuenta')->get(),
             'nomina' => CuentaContableNomina::query()->orderBy('orden')->get(),
+            // Cuentas agregadas por el usuario a compras, ventas y recaudos, por comprobante.
+            'adicionales' => ComprobanteCuentaAdicional::query()->withCount('movimientos')->orderBy('concepto')->orderBy('cuenta')->get()->groupBy('comprobante'),
+            // Convenio de mayorista: el margen del periodo va a DESCUENTOS COMPRAS.
+            'margen' => MargenMayorista::query()->orderBy('vigente_desde')->get(),
         ];
     }
 
@@ -82,6 +88,10 @@ class CuentasComprobantesService
 
         if (! ComprobanteCompraCuenta::query()->where('clave', ComprobanteCompraCuenta::PROVEEDOR_COMBUSTIBLES)->value('proveedor_id')) {
             $pendientes[] = ['compras', 'Compras: falta elegir el proveedor de combustibles (tercero de las compras de combustible).'];
+        }
+
+        if (! MargenMayorista::query()->exists()) {
+            $pendientes[] = ['compras', 'Compras: falta el % y el margen por galón del convenio de mayorista (descuentos compras).'];
         }
 
         foreach (Banco::query()->orderBy('name')->get()->filter(fn (Banco $banco): bool => trim((string) $banco->cuenta_contable) === '') as $banco) {

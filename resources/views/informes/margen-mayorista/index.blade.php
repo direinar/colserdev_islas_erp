@@ -193,57 +193,9 @@
             </div>
 
             @if (auth()->user()->isAdministrador())
-                <details class="card d-print-none">
-                    <summary class="card-body py-2 fw-semibold small" style="cursor:pointer;">Información del convenio de
-                        mayorista</summary>
-                    <div class="card-body pt-0">
-                        <p class="small text-muted mb-2">Cada factura se liquida con los parámetros vigentes en su fecha.
-                        </p>
-                        <table class="table table-sm mb-2">
-                            <thead>
-                                <tr>
-                                    <th>Vigente desde</th>
-                                    <th class="text-end">% mayorista</th>
-                                    <th class="text-end">Margen por galón</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach ($parametros as $parametro)
-                                    <tr>
-                                        <td>{{ $parametro->vigente_desde->format('d/m/Y') }}</td>
-                                        <td class="text-end">{{ $porcentaje((float) $parametro->porcentaje) }}</td>
-                                        <td class="text-end">{{ number_format((float) $parametro->margen, 2, ',', '.') }}
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                        <form method="POST" action="{{ route('informes.margen-mayorista.parametros') }}"
-                            class="d-flex flex-wrap gap-2 align-items-end">
-                            @csrf
-                            <input type="hidden" name="desde" value="{{ $desde }}">
-                            <input type="hidden" name="hasta" value="{{ $hasta }}">
-                            <div>
-                                <label for="campo-vigente_desde" class="form-label small mb-1">Vigente desde</label>
-                                <input id="campo-vigente_desde" type="date" name="vigente_desde"
-                                    class="form-control form-control-sm" required>
-                            </div>
-                            <div>
-                                <label for="campo-porcentaje" class="form-label small mb-1">% mayorista</label>
-                                <input id="campo-porcentaje" type="text" name="porcentaje"
-                                    class="form-control form-control-sm text-end" style="width:6rem;" inputmode="decimal"
-                                    placeholder="0,3" required>
-                            </div>
-                            <div>
-                                <label for="campo-margen" class="form-label small mb-1">Margen (coma decimal)</label>
-                                <input id="campo-margen" type="text" name="margen"
-                                    class="form-control form-control-sm text-end" style="width:8rem;" inputmode="decimal"
-                                    placeholder="585,71" required>
-                            </div>
-                            <button type="submit" class="btn btn-outline-primary btn-sm">Guardar</button>
-                        </form>
-                    </div>
-                </details>
+                <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'compras']) }}#margen-mayorista" class="btn btn-outline-primary btn-sm d-print-none">
+                    <i class="bi bi-gear" aria-hidden="true"></i> Configurar margen mayorista
+                </a>
             @endif
         </div>
     </div>

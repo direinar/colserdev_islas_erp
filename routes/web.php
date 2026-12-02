@@ -8,6 +8,7 @@ use App\Http\Controllers\CompraController;
 use App\Http\Controllers\CompraLubricanteController;
 use App\Http\Controllers\ComprobanteContableCompraController;
 use App\Http\Controllers\ComprobanteConteoController;
+use App\Http\Controllers\ComprobanteCuentaAdicionalController;
 use App\Http\Controllers\ContabilidadController;
 use App\Http\Controllers\ConteoCatalogoController;
 use App\Http\Controllers\ConteoController;
@@ -53,6 +54,7 @@ use App\Http\Controllers\Nomina\VacacionController;
 use App\Http\Controllers\ProveedorController;
 use App\Http\Controllers\TurnoController;
 use App\Http\Controllers\UserController;
+use App\Models\ComprobanteCuentaAdicional;
 use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
@@ -271,6 +273,19 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // CUENTAS DE LOS COMPROBANTES: una pestaña por comprobante; cada una guarda con la ruta de su comprobante.
         Route::get('/informes/cuentas-contables', [InformeCuentasContablesController::class, 'index'])
             ->name('informes.cuentas-contables.index');
+
+        // Cuentas agregadas a compras, ventas y recaudos, y sus movimientos en cada comprobante.
+        Route::post('/informes/cuentas-contables/{comprobante}/cuentas', [ComprobanteCuentaAdicionalController::class, 'store'])
+            ->whereIn('comprobante', ComprobanteCuentaAdicional::COMPROBANTES)
+            ->name('informes.cuentas-adicionales.store');
+        Route::put('/informes/cuentas-contables/cuentas/{cuenta}', [ComprobanteCuentaAdicionalController::class, 'update'])
+            ->name('informes.cuentas-adicionales.update');
+        Route::delete('/informes/cuentas-contables/cuentas/{cuenta}', [ComprobanteCuentaAdicionalController::class, 'destroy'])
+            ->name('informes.cuentas-adicionales.destroy');
+        Route::post('/informes/movimientos-adicionales', [ComprobanteCuentaAdicionalController::class, 'guardarMovimiento'])
+            ->name('informes.movimientos-adicionales.store');
+        Route::delete('/informes/movimientos-adicionales/{movimiento}', [ComprobanteCuentaAdicionalController::class, 'eliminarMovimiento'])
+            ->name('informes.movimientos-adicionales.destroy');
 
         Route::get('/informes/comprobante-contable-compras', [InformeComprobanteComprasController::class, 'index'])
             ->name('informes.comprobante-contable-compras.index');

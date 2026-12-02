@@ -156,4 +156,6 @@
             @endif
         </div>
     </div>
+
+    @include('informes.partials.movimientos-adicionales', ['comprobanteClave' => 'recaudos'])
 @endsection

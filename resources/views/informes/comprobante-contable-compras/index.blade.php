@@ -129,4 +129,6 @@
         contra proveedor por el valor total de la factura. Canastilla: inventario por el valor sin IVA, IVA y proveedor
         por el total con IVA. Descuentos compras: proveedor de combustibles contra descuentos compras por el margen
         mayorista del periodo (Informe Margen Mayorista).</div>
+
+    @include('informes.partials.movimientos-adicionales', ['comprobanteClave' => 'compras'])
 @endsection

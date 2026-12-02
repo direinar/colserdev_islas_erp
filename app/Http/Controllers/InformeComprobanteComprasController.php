@@ -7,6 +7,7 @@ use App\Models\ComprobanteCompraCuenta;
 use App\Models\Proveedor;
 use App\Services\ComprobanteContableComprasExcelService;
 use App\Services\ComprobanteContableComprasService;
+use App\Services\MovimientosAdicionalesService;
 use App\Support\DescargaExcel;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,7 +19,7 @@ class InformeComprobanteComprasController extends Controller
 {
     use ResuelveRangoFechas;
 
-    public function index(Request $request, ComprobanteContableComprasService $comprobante): View
+    public function index(Request $request, ComprobanteContableComprasService $comprobante, MovimientosAdicionalesService $adicionales): View
     {
         [$desde, $hasta] = $this->rango($request);
 
@@ -26,7 +27,7 @@ class InformeComprobanteComprasController extends Controller
             'desde' => $desde,
             'hasta' => $hasta,
             'proveedores' => Proveedor::query()->orderBy('name')->get(['id', 'name']),
-        ] + $comprobante->generar($desde, $hasta));
+        ] + $comprobante->generar($desde, $hasta) + $adicionales->paraVista('compras', $desde, $hasta));
     }
 
     public function exportar(Request $request, ComprobanteContableComprasExcelService $excel): StreamedResponse
