@@ -49,7 +49,7 @@
                                     <option value="" data-cuenta="" data-tercero="" data-nit="">Seleccione el destino…</option>
                                     @foreach ($cuentas as $cuenta)
                                         <option value="{{ $cuenta->id }}" data-cuenta="{{ $cuenta->cuenta }}" data-tercero="{{ $cuenta->tercero }}"
-                                            data-nit="{{ $cuenta->nit }}" @selected($elegida?->id === $cuenta->id)>{{ $cuenta->concepto }}</option>
+                                            data-nit="{{ $cuenta->nit }}" @selected($elegida?->id === $cuenta->id)>{{ $cuenta->concepto }}{{ $cuenta->tercero ? ' - '.$cuenta->tercero : '' }}</option>
                                     @endforeach
                                 </select>
                                 @if (! empty($fila['anterior']))

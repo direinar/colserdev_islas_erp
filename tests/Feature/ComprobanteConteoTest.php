@@ -44,6 +44,9 @@ test('el destino de los fondos toma la fila completa y el comprobante del conteo
         ->assertOk()
         ->assertSee('DESTINO DE LOS FONDOS DEL CONTEO')
         ->assertSeeInOrder(['ABONO A CUENTA MAYORISTA', '23050501', 'CHEVRON PETROLEUM COMPANY', '860005223'])
+        // La lista desplegable muestra el destino y su tercero separados por un guion.
+        ->assertSee('>ABONO A CUENTA MAYORISTA - CHEVRON PETROLEUM COMPANY</option>', false)
+        ->assertSee('>CUOTA CREDITO FINAGRO BBVA - BANCO BBVA</option>', false)
         ->assertDontSee('BANCO / TERCERO');
 
     // Comprobante del conteo: solo consulta, con el No. del conteo.
