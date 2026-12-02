@@ -181,7 +181,7 @@ test('la tabla de destinos de los fondos va en orden alfabetico, se amplia y no 
     $this->actingAs($this->admin)->post(route('conteos.cuentas.store'), ['cuenta' => '21-05', 'concepto' => 'X'])->assertSessionHasErrors('cuenta');
     $this->actingAs($this->admin)->post(route('conteos.cuentas.store'), ['cuenta' => '210518', 'concepto' => 'CUOTA CREDITO VEHICULO'])->assertSessionHasErrors('concepto');
 
-    $this->actingAs($this->admin)->get(route('conteos.catalogos'))
+    $this->actingAs($this->admin)->get(route('informes.cuentas-contables.index', ['pestana' => 'conteo']))
         ->assertOk()
         ->assertSee('Destinos de los fondos del conteo')
         ->assertSeeInOrder(['value="ABONO A CUENTA MAYORISTA"', 'value="ABONO TC BBVA"', 'value="COMISIONES BANCARIAS CREDITO"', 'value="CUOTA CREDITO VEHICULO"'], false)

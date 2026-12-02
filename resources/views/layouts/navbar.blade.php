@@ -309,7 +309,7 @@
                                         <hr class="dropdown-divider">
                                     </li>
                                     <li>
-                                        <a class="dropdown-item" href="{{ route('conteos.catalogos') }}">
+                                        <a class="dropdown-item" href="{{ route('informes.cuentas-contables.index', ['pestana' => 'conteo']) }}">
                                             Destinos de los fondos del conteo
                                         </a>
                                     </li>
@@ -405,6 +405,12 @@
                                                 Comprobante contable de conteo
                                             </a>
                                         </li>
+                                        <li>
+                                            <a class="dropdown-item"
+                                                href="{{ route('informes.cuentas-contables.index') }}">
+                                                <i class="bi bi-gear" aria-hidden="true"></i> Cuentas de los comprobantes
+                                            </a>
+                                        </li>
                                     @endif
 
                                     @if ($user->isAdministrador())
@@ -482,7 +488,7 @@
                                     <li><a class="dropdown-item" href="{{ route('nomina.parametros-liquidacion.index') }}">Parámetros de liquidación</a></li>
                                     <li><a class="dropdown-item" href="{{ route('nomina.turnos.index') }}">Turnos</a></li>
                                     <li><a class="dropdown-item" href="{{ route('nomina.festivos.index') }}">Festivos</a></li>
-                                    <li><a class="dropdown-item" href="{{ route('nomina.cuentas-contables.index') }}">Cuentas contables</a></li>
+                                    <li><a class="dropdown-item" href="{{ route('informes.cuentas-contables.index', ['pestana' => 'nomina']) }}">Cuentas contables</a></li>
                                 </ul>
                             </li>
                         @endif

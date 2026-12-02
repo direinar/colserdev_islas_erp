@@ -57,6 +57,11 @@ class InformeComprobanteVentasController extends Controller
             }
         });
 
+        if ($request->input('volver') === 'cuentas') {
+            return redirect()->route('informes.cuentas-contables.index', ['pestana' => 'ventas'])
+                ->with('success', 'Cuentas contables guardadas correctamente.');
+        }
+
         return redirect()->route('informes.comprobante-ventas.index', $request->only('desde', 'hasta'))
             ->with('success', 'Cuentas contables guardadas correctamente.');
     }

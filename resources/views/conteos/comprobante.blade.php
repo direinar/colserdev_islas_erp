@@ -32,7 +32,7 @@
         @if ($periodo['sin_cuenta'] > 0)
             <span class="badge text-bg-warning">{{ $periodo['sin_cuenta'] }} línea(s) sin destino de los fondos: elíjalo en el Cuadre del conteo</span>
         @endif
-        <a href="{{ route('conteos.catalogos') }}" class="small ms-auto">Destinos de los fondos del conteo</a>
+        <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'conteo']) }}" class="small ms-auto">Destinos de los fondos del conteo</a>
     </div>
 
     <div class="table-responsive">

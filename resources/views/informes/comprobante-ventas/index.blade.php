@@ -180,33 +180,9 @@
         </div>
 
         <div class="col-12 col-xl-4 d-print-none">
-            <details class="card">
-                <summary class="card-body py-2 fw-semibold small" style="cursor:pointer;">Cuentas contables del comprobante
-                </summary>
-                <form method="POST" action="{{ route('informes.comprobante-ventas.cuentas') }}" class="card-body pt-0">
-                    @csrf
-                    <input type="hidden" name="desde" value="{{ $desde }}">
-                    <input type="hidden" name="hasta" value="{{ $hasta }}">
-                    <table class="table table-sm align-middle mb-2">
-                        <tbody>
-                            @foreach ($cuentas as $clave => $cuenta)
-                                <tr>
-                                    <td class="small">
-                                        <label for="cuenta-{{ $clave }}">{{ $cuenta->descripcion }}</label>
-                                    </td>
-                                    <td style="width:9rem;">
-                                        <input type="text" id="cuenta-{{ $clave }}"
-                                            name="cuentas[{{ $clave }}][cuenta]"
-                                            class="form-control form-control-sm" value="{{ $cuenta->cuenta }}" required
-                                            maxlength="30">
-                                    </td>
-                                </tr>
-                            @endforeach
-                        </tbody>
-                    </table>
-                    <button type="submit" class="btn btn-outline-primary btn-sm">Guardar cuentas</button>
-                </form>
-            </details>
+            <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'ventas']) }}" class="btn btn-outline-primary btn-sm w-100">
+                <i class="bi bi-gear" aria-hidden="true"></i> Configurar cuentas
+            </a>
 
             <div class="small text-muted mt-2">
                 Ventas de combustible según cierres de IAPROPIADA. Costo de ventas: salidas al costo promedio de los

@@ -6,22 +6,15 @@ use App\Models\ConteoCuenta;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Illuminate\View\View;
 
 /**
  * DESTINOS DE LOS FONDOS DEL CONTEO: tabla de No. de cuenta, destino, tercero y NIT, en orden
  * alfabético por destino. Cada fila se elige completa en el destino de los fondos del conteo y
  * de ella sale la línea del comprobante contable. Un destino ya usado en un conteo no se elimina.
+ * La tabla se ve en Informes → Contables → Cuentas de los comprobantes (pestaña Conteo).
  */
 class ConteoCatalogoController extends Controller
 {
-    public function index(): View
-    {
-        return view('conteos.catalogos', [
-            'cuentas' => ConteoCuenta::query()->withCount('aplicaciones')->orderBy('concepto')->orderBy('cuenta')->get(),
-        ]);
-    }
-
     public function guardarCuenta(Request $request, ?ConteoCuenta $cuenta = null): RedirectResponse
     {
         $validated = $request->validate([
@@ -39,18 +32,18 @@ class ConteoCatalogoController extends Controller
 
         $cuenta ? $cuenta->update($validated) : ConteoCuenta::create($validated);
 
-        return redirect()->route('conteos.catalogos')->with('success', 'Destino de los fondos guardado.');
+        return redirect()->route('informes.cuentas-contables.index', ['pestana' => 'conteo'])->with('success', 'Destino de los fondos guardado.');
     }
 
     public function eliminarCuenta(ConteoCuenta $cuenta): RedirectResponse
     {
-        if ($cuenta->aplicaciones()->exists()) {
-            return redirect()->route('conteos.catalogos')
+        if ($cuenta->aplicaciones()->exists() || $cuenta->movimientos()->exists()) {
+            return redirect()->route('informes.cuentas-contables.index', ['pestana' => 'conteo'])
                 ->withErrors(['catalogo' => 'El destino '.$cuenta->concepto.' ('.$cuenta->cuenta.') ya se usó en un conteo y no se puede eliminar.']);
         }
 
         $cuenta->delete();
 
-        return redirect()->route('conteos.catalogos')->with('success', 'Destino de los fondos eliminado.');
+        return redirect()->route('informes.cuentas-contables.index', ['pestana' => 'conteo'])->with('success', 'Destino de los fondos eliminado.');
     }
 }

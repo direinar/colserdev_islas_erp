@@ -70,56 +70,16 @@
 
     @unless ($cuentas->get(ComprobanteCompraCuenta::PROVEEDOR_COMBUSTIBLES)?->proveedor)
         <div class="alert alert-warning d-print-none">
-            Falta elegir el proveedor de combustibles en "Cuentas contables": las compras de combustible no registran
-            proveedor, por eso el tercero y el NIT salen de esa configuración.
+            Falta elegir el proveedor de combustibles en <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'compras']) }}">Configurar cuentas</a>:
+            las compras de combustible no registran proveedor, por eso el tercero y el NIT salen de esa configuración.
         </div>
     @endunless
 
-    <details class="card mb-3 d-print-none">
-        <summary class="card-body py-2 fw-semibold small" style="cursor:pointer;">Cuentas contables del comprobante</summary>
-        <form method="POST" action="{{ route('informes.comprobante-contable-compras.cuentas') }}" class="card-body pt-0">
-            @csrf
-            <input type="hidden" name="desde" value="{{ $desde }}">
-            <input type="hidden" name="hasta" value="{{ $hasta }}">
-            <div class="table-responsive">
-                <table class="table table-sm align-middle mb-2">
-                    <thead>
-                        <tr>
-                            <th>Uso</th>
-                            <th style="width:12rem;">Cuenta</th>
-                            <th style="width:20rem;">Tercero</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($cuentas as $clave => $cuenta)
-                            <tr>
-                                <td class="small">{{ $cuenta->descripcion }}</td>
-                                <td>
-                                    <input type="text" name="cuentas[{{ $clave }}][cuenta]" class="form-control form-control-sm"
-                                        value="{{ $cuenta->cuenta }}" required maxlength="30">
-                                </td>
-                                <td>
-                                    @if ($clave === ComprobanteCompraCuenta::PROVEEDOR_COMBUSTIBLES)
-                                        <select name="proveedor_combustibles_id" class="form-select form-select-sm">
-                                            <option value="">— Seleccione —</option>
-                                            @foreach ($proveedores as $proveedor)
-                                                <option value="{{ $proveedor->id }}" @selected($proveedor->id === $cuenta->proveedor_id)>
-                                                    {{ $proveedor->name }}
-                                                </option>
-                                            @endforeach
-                                        </select>
-                                    @else
-                                        <span class="small text-muted">Proveedor de cada compra</span>
-                                    @endif
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-            <button type="submit" class="btn btn-outline-primary btn-sm">Guardar cuentas</button>
-        </form>
-    </details>
+    <div class="text-end mb-3 d-print-none">
+        <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'compras']) }}" class="btn btn-outline-primary btn-sm ">
+                <i class="bi bi-gear" aria-hidden="true"></i> Configurar cuentas
+            </a>
+    </div>
 
     <div class="card">
         <div class="table-responsive">

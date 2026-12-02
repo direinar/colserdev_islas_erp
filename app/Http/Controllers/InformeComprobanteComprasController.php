@@ -60,6 +60,11 @@ class InformeComprobanteComprasController extends Controller
                 ->update(['proveedor_id' => $request->input('proveedor_combustibles_id') ?: null]);
         });
 
+        if ($request->input('volver') === 'cuentas') {
+            return redirect()->route('informes.cuentas-contables.index', ['pestana' => 'compras'])
+                ->with('success', 'Cuentas contables guardadas correctamente.');
+        }
+
         return redirect()->route('informes.comprobante-contable-compras.index', $request->only('desde', 'hasta'))
             ->with('success', 'Cuentas contables guardadas correctamente.');
     }

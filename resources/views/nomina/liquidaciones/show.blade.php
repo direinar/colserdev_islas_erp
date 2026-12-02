@@ -360,7 +360,7 @@
                         <span class="badge text-bg-danger">Descuadre de {{ $dinero($contabilizacion['debito'] - $contabilizacion['credito']) }}</span>
                     @endif
                 </span>
-                <a href="{{ route('nomina.cuentas-contables.index') }}" class="btn btn-sm btn-outline-primary nm-acciones"><i class="bi bi-gear" aria-hidden="true"></i> Cuentas contables</a>
+                <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'nomina']) }}" class="btn btn-sm btn-outline-primary nm-acciones"><i class="bi bi-gear" aria-hidden="true"></i> Cuentas contables</a>
             </div>
             <div class="table-responsive">
                 <table class="table table-bordered table-sm nm-tabla">

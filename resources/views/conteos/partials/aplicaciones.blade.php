@@ -22,7 +22,7 @@
 <div class="card" id="aplicaciones">
     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
         <strong>DESTINO DE LOS FONDOS DEL CONTEO</strong>
-        <a href="{{ route('conteos.catalogos') }}" class="btn btn-sm btn-outline-secondary">Destinos de los fondos del conteo</a>
+        <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'conteo']) }}" class="btn btn-sm btn-outline-secondary">Destinos de los fondos del conteo</a>
     </div>
     <div class="card-body">
         <div class="table-responsive">

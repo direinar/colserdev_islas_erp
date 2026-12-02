@@ -7,7 +7,7 @@
         <a href="{{ route('informes.comprobante-conteo.index') }}" class="btn btn-outline-light btn-sm">
             <i class="bi bi-journal-text" aria-hidden="true"></i> Comprobante contable
         </a>
-        <a href="{{ route('conteos.catalogos') }}" class="btn btn-outline-light btn-sm">
+        <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'conteo']) }}" class="btn btn-outline-light btn-sm">
             <i class="bi bi-bank" aria-hidden="true"></i> Destinos de los fondos
         </a>
     </x-page-header>

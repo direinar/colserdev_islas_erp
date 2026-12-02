@@ -67,6 +67,11 @@ class InformeComprobanteRecaudosController extends Controller
             }
         });
 
+        if ($request->input('volver') === 'cuentas') {
+            return redirect()->route('informes.cuentas-contables.index', ['pestana' => $request->input('pestana') === 'bancos' ? 'bancos' : 'recaudos'])
+                ->with('success', 'Cuentas contables guardadas correctamente.');
+        }
+
         return redirect()->route('informes.comprobante-recaudos.index', $request->only('desde', 'hasta'))
             ->with('success', 'Cuentas contables guardadas correctamente.');
     }

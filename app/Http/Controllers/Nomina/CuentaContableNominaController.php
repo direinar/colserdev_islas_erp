@@ -4,22 +4,15 @@ namespace App\Http\Controllers\Nomina;
 
 use App\Http\Controllers\Controller;
 use App\Models\Nomina\CuentaContableNomina;
-use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 /**
- * Configuración → Cuentas contables de la nómina (hoja CONTABILIZACION).
+ * Cuentas contables de la nómina (hoja CONTABILIZACION). Se ven en Informes → Contables →
+ * Cuentas de los comprobantes (pestaña Nómina).
  */
 class CuentaContableNominaController extends Controller
 {
-    public function index(): View
-    {
-        return view('nomina.cuentas-contables.index', [
-            'cuentas' => CuentaContableNomina::query()->orderBy('orden')->get(),
-        ]);
-    }
-
     public function update(Request $request): RedirectResponse
     {
         $validated = $request->validate([
@@ -35,6 +28,6 @@ class CuentaContableNominaController extends Controller
             }
         }
 
-        return redirect()->route('nomina.cuentas-contables.index')->with('success', 'Cuentas contables guardadas.');
+        return redirect()->route('informes.cuentas-contables.index', ['pestana' => 'nomina'])->with('success', 'Cuentas contables guardadas.');
     }
 }

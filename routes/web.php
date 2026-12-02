@@ -24,6 +24,7 @@ use App\Http\Controllers\InformeComprobanteComprasController;
 use App\Http\Controllers\InformeComprobanteRecaudosController;
 use App\Http\Controllers\InformeComprobanteVentasController;
 use App\Http\Controllers\InformeControlCajaController;
+use App\Http\Controllers\InformeCuentasContablesController;
 use App\Http\Controllers\InformeGobernacionSicomController;
 use App\Http\Controllers\InformeMargenMayoristaController;
 use App\Http\Controllers\InformeRecaudosCarteraController;
@@ -91,7 +92,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
         // CONTEO: lo registran el administrador o el gerente; cada tabla es un submódulo.
         Route::get('/conteos', [ConteoController::class, 'index'])->name('conteos.index');
         Route::post('/conteos', [ConteoController::class, 'store'])->name('conteos.store');
-        Route::get('/conteos/catalogos', [ConteoCatalogoController::class, 'index'])->name('conteos.catalogos');
+        // Los destinos de los fondos se administran en Informes → Contables → Cuentas de los comprobantes.
+        Route::redirect('/conteos/catalogos', '/informes/cuentas-contables?pestana=conteo')->name('conteos.catalogos');
         // DESTINOS DE LOS FONDOS DEL CONTEO: cuenta, destino, tercero y NIT de cada destino.
         Route::post('/conteos/catalogos/cuentas', [ConteoCatalogoController::class, 'guardarCuenta'])->name('conteos.cuentas.store');
         Route::put('/conteos/catalogos/cuentas/{cuenta}', [ConteoCatalogoController::class, 'guardarCuenta'])->name('conteos.cuentas.update');
@@ -266,6 +268,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('/control-tanques/saldo-inicial', [ControlTanqueController::class, 'guardarSaldoInicial'])
             ->name('control-tanques.saldo-inicial');
 
+        // CUENTAS DE LOS COMPROBANTES: una pestaña por comprobante; cada una guarda con la ruta de su comprobante.
+        Route::get('/informes/cuentas-contables', [InformeCuentasContablesController::class, 'index'])
+            ->name('informes.cuentas-contables.index');
+
         Route::get('/informes/comprobante-contable-compras', [InformeComprobanteComprasController::class, 'index'])
             ->name('informes.comprobante-contable-compras.index');
 
@@ -409,7 +415,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::get('nominas/{nomina}/desprendibles/pdf', [LiquidacionNominaController::class, 'desprendiblesPdf'])->name('nominas.desprendibles.pdf');
             Route::resource('nominas', LiquidacionNominaController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
 
-            Route::get('cuentas-contables', [CuentaContableNominaController::class, 'index'])->name('cuentas-contables.index');
+            Route::redirect('cuentas-contables', '/informes/cuentas-contables?pestana=nomina')->name('cuentas-contables.index');
             Route::put('cuentas-contables', [CuentaContableNominaController::class, 'update'])->name('cuentas-contables.update');
 
             // Prestaciones sociales: acumulados, certificados, prima, consolidación y liquidación de contratos.
