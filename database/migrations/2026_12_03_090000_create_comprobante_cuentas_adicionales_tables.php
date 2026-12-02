@@ -22,12 +22,13 @@ return new class extends Migration
             $table->string('nit', 30)->nullable();
             $table->timestamps();
 
-            $table->unique(['comprobante', 'cuenta', 'concepto']);
+            // Nombres cortos: MySQL admite hasta 64 caracteres por índice.
+            $table->unique(['comprobante', 'cuenta', 'concepto'], 'comp_cuentas_adic_unique');
         });
 
         Schema::create('comprobante_movimientos_adicionales', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('comprobante_cuenta_adicional_id')->constrained('comprobante_cuentas_adicionales')->restrictOnDelete();
+            $table->foreignId('comprobante_cuenta_adicional_id')->constrained('comprobante_cuentas_adicionales', 'id', 'comp_mov_adic_cuenta_fk')->restrictOnDelete();
             $table->date('fecha');
             $table->string('naturaleza', 10);
             $table->string('contrapartida', 60);
@@ -36,7 +37,7 @@ return new class extends Migration
             $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
             $table->timestamps();
 
-            $table->index('fecha');
+            $table->index('fecha', 'comp_mov_adic_fecha_idx');
         });
     }
 
