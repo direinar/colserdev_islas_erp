@@ -101,7 +101,8 @@ test('el conteo cuadra efectivo, consignaciones internas, gastos, consignaciones
     // Del 4560 (siguiente al 4559 del conteo anterior) al 4563; el 4562 no está en planillas.
     guardarSeccion($admin, $conteo, 'consignaciones', ['ultima_consignacion' => '4563'])->assertSessionHasNoErrors();
 
-    guardarSeccion($admin, $conteo, 'gastos', ['filas' => [['concepto' => 'FLETES COMBUSTIBLE', 'valor' => '5.000.000']]])
+    $fletes = ConteoCuenta::create(['cuenta' => '52355001', 'concepto' => 'FLETES COMBUSTIBLE', 'tercero' => 'GENERAL']);
+    guardarSeccion($admin, $conteo, 'gastos', ['filas' => [['conteo_cuenta_id' => $fletes->id, 'valor' => '5.000.000']]])
         ->assertSessionHasNoErrors();
 
     // Destino de los fondos: una sola selección por fila (cuenta, destino, tercero y NIT).

@@ -62,7 +62,7 @@ class ConteoController extends Controller
 
         abort_unless(array_key_exists($seccion, Conteo::SECCIONES), 404);
 
-        $conteo->load(['billetes', 'movimientos', 'consignaciones.turno', 'aplicaciones.cuenta']);
+        $conteo->load(['billetes', 'movimientos.cuenta', 'consignaciones.turno', 'aplicaciones.cuenta']);
 
         return view('conteos.secciones.'.$seccion, [
             'conteo' => $conteo,
@@ -111,7 +111,7 @@ class ConteoController extends Controller
             // Cuadre del conteo: gastos y retiros (filas) y destino de los fondos del conteo.
             'gastos' => [
                 'filas' => ['nullable', 'array'],
-                'filas.*.concepto' => ['nullable', 'string', 'max:200'],
+                'filas.*.conteo_cuenta_id' => ['nullable', 'integer', 'exists:conteo_cuentas,id'],
                 'filas.*.valor' => $fila,
                 'aplicaciones' => ['nullable', 'array'],
                 'aplicaciones.*.conteo_cuenta_id' => ['nullable', 'integer', 'exists:conteo_cuentas,id'],

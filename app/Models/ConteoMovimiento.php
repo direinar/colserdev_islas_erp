@@ -15,12 +15,20 @@ class ConteoMovimiento extends Model
 
     public const TIPO_RETIRO_MONEDA = 'retiro_moneda';
 
-    protected $fillable = ['conteo_id', 'tipo', 'nombre', 'concepto', 'valor'];
+    protected $fillable = ['conteo_id', 'tipo', 'nombre', 'concepto', 'conteo_cuenta_id', 'valor'];
 
     protected $casts = ['valor' => 'decimal:2'];
 
     public function conteo()
     {
         return $this->belongsTo(Conteo::class);
+    }
+
+    /**
+     * Gastos: destino de los fondos (cuenta, destino, tercero y NIT) con que va al comprobante.
+     */
+    public function cuenta()
+    {
+        return $this->belongsTo(ConteoCuenta::class, 'conteo_cuenta_id');
     }
 }

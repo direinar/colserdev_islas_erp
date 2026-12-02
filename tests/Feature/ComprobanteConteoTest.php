@@ -75,6 +75,43 @@ test('el destino de los fondos toma la fila completa y el comprobante del conteo
     expect($conteo->aplicaciones()->count())->toBe(3);
 });
 
+test('los gastos se eligen de la lista del destino de los fondos y van al comprobante con su cuenta y contra caja', function () {
+    $conteo = crearConteoComprobante($this, '2026-11-23');
+    $fletes = ConteoCuenta::create(['cuenta' => '52355001', 'concepto' => 'FLETES COMBUSTIBLE', 'tercero' => 'TRANSPORTES ANDINOS', 'nit' => '900123456']);
+
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'gastos']), [
+        'filas' => [['conteo_cuenta_id' => $fletes->id, 'valor' => '2.000.000']],
+        'aplicaciones' => [['conteo_cuenta_id' => ($this->destino)('23050501'), 'valor' => '9.200.000']],
+    ])->assertSessionHasNoErrors();
+
+    // El concepto del gasto es la misma lista DESTINO - TERCERO y se guarda también como texto.
+    expect($conteo->movimientos()->where('tipo', 'gasto')->sole())->conteo_cuenta_id->toBe($fletes->id)->concepto->toBe('FLETES COMBUSTIBLE - TRANSPORTES ANDINOS');
+    $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'gastos']))
+        ->assertSee('name="filas[0][conteo_cuenta_id]"', false)
+        ->assertSee('>FLETES COMBUSTIBLE - TRANSPORTES ANDINOS</option>', false);
+
+    $comprobante = $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'comprobante']))->viewData('comprobante');
+    expect(array_map(fn (array $linea): array => [$linea['cuenta'], $linea['concepto'], $linea['debito'], $linea['credito']], $comprobante['lineas']))->toBe([
+        ['23050501', 'ABONO A CUENTA MAYORISTA CON CONTEO No.1', 9200000.0, 0.0],
+        ['11050501', 'CONTEO No.1', 0.0, 9200000.0],
+        ['52355001', 'FLETES COMBUSTIBLE CON CONTEO No.1', 2000000.0, 0.0],
+        ['11050501', 'CONTEO No.1', 0.0, 2000000.0],
+    ])
+        ->and($comprobante['debito'])->toBe(11200000.0)
+        ->and($comprobante['credito'])->toBe(11200000.0);
+
+    // Una fila de gastos con valor exige el concepto.
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'gastos']), ['filas' => [['conteo_cuenta_id' => '', 'valor' => '5.000']]])
+        ->assertSessionHasErrors(['filas.0.conteo_cuenta_id' => 'Seleccione el concepto de la fila 1 de gastos y retiros.']);
+
+    // Un gasto anterior al cambio (texto sin cuenta) se muestra para elegir su concepto y en el comprobante sale sin destino.
+    $conteo->movimientos()->where('tipo', 'gasto')->update(['conteo_cuenta_id' => null, 'concepto' => 'PAGO DE FLETE']);
+    $this->flushSession();
+    $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'gastos']))->assertSee('Antes: PAGO DE FLETE. Elija su concepto.');
+    $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'comprobante']))
+        ->assertSee('PAGO DE FLETE CON CONTEO No.1')->assertSee('1 línea(s) sin destino de los fondos', false);
+});
+
 test('los comprobantes se consultan por rango de fechas en Informes, uno por conteo con su No., en pantalla y en Excel', function () {
     $primero = crearConteoComprobante($this, '2026-11-08');
     $this->actingAs($this->admin)->post(route('conteos.guardar', [$primero, 'gastos']), ['aplicaciones' => destinosDelEjemplo($this)]);

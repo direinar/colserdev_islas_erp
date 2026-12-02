@@ -12,12 +12,7 @@
                 <div class="card">
                     <div class="card-header fw-bold">GASTOS Y RETIROS EN ESTE CONTEO</div>
                     <div class="card-body">
-                        @include('conteos.partials.filas', [
-                            'filas' => $conteo->movimientos->where('tipo', \App\Models\ConteoMovimiento::TIPO_GASTO),
-                            'columnas' => ['concepto' => 'CONCEPTO'],
-                            'totalEtiqueta' => 'TOTAL GASTOS',
-                            'total' => $resumen['gastos'],
-                        ])
+                        @include('conteos.partials.gastos')
                     </div>
                 </div>
             </div>

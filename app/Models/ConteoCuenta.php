@@ -18,6 +18,19 @@ class ConteoCuenta extends Model
         return $this->hasMany(ConteoAplicacion::class, 'conteo_cuenta_id');
     }
 
+    public function movimientos()
+    {
+        return $this->hasMany(ConteoMovimiento::class, 'conteo_cuenta_id');
+    }
+
+    /**
+     * Texto de la lista desplegable: DESTINO - TERCERO.
+     */
+    public function nombreConTercero(): string
+    {
+        return $this->concepto.($this->tercero ? ' - '.$this->tercero : '');
+    }
+
     public function etiqueta(): string
     {
         return $this->cuenta.' — '.$this->concepto.($this->tercero ? ' ('.$this->tercero.')' : '');

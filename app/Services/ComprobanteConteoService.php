@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Conteo;
 use App\Models\ConteoAplicacion;
 use App\Models\ConteoCuenta;
+use App\Models\ConteoMovimiento;
 use Illuminate\Support\Collection;
 
 /**
@@ -56,6 +57,35 @@ class ComprobanteConteoService
                 'nit' => null,
                 'debito' => max(-$total, 0.0),
                 'credito' => max($total, 0.0),
+                'sin_cuenta' => false,
+            ];
+        }
+
+        // Gastos y retiros en este conteo: débito a la cuenta del concepto y crédito a caja por el mismo valor.
+        $gastos = $conteo->movimientos()->with('cuenta')->where('tipo', ConteoMovimiento::TIPO_GASTO)->orderBy('id')->get()
+            ->filter(fn (ConteoMovimiento $gasto): bool => round((float) $gasto->valor, 2) != 0.0);
+
+        foreach ($gastos as $gasto) {
+            $valor = (float) $gasto->valor;
+            $cuenta = $gasto->cuenta;
+            $lineas[] = [
+                'aplicacion_id' => null,
+                'cuenta' => $cuenta?->cuenta,
+                'concepto' => ($cuenta?->concepto ?? mb_strtoupper((string) ($gasto->concepto ?: 'SIN CONCEPTO'))).' CON CONTEO No.'.$conteo->numero,
+                'tercero' => $cuenta?->tercero,
+                'nit' => $cuenta?->nit,
+                'debito' => max($valor, 0.0),
+                'credito' => max(-$valor, 0.0),
+                'sin_cuenta' => $cuenta === null,
+            ];
+            $lineas[] = [
+                'aplicacion_id' => null,
+                'cuenta' => self::CUENTA_CAJA,
+                'concepto' => 'CONTEO No.'.$conteo->numero,
+                'tercero' => null,
+                'nit' => null,
+                'debito' => max(-$valor, 0.0),
+                'credito' => max($valor, 0.0),
                 'sin_cuenta' => false,
             ];
         }
