@@ -82,7 +82,11 @@ test('los comprobantes se consultan por rango de fechas en Informes, uno por con
 
     $periodo = $this->actingAs($this->admin)->get(route('informes.comprobante-conteo.index', ['desde' => '2026-11-01', 'hasta' => '2026-11-30']))
         ->assertOk()
-        ->assertSeeInOrder(['COMPROBANTE CONTABLE DE CONTEO No. 1', 'COMPROBANTE CONTABLE DE CONTEO No. 2'])
+        // Columna FECHA antes de CUENTA; la fecha de cada conteo lleva a su destino de los fondos.
+        ->assertSeeInOrder(['<th>FECHA</th>', '<th>CUENTA</th>', '08/11/2026', '23050501', '17/11/2026', '11100507'], false)
+        ->assertSee(route('conteos.seccion', [$primero, 'gastos']).'#aplicaciones', false)
+        ->assertDontSee('COMPROBANTE CONTABLE DE CONTEO No.')
+        ->assertDontSee('Ver destino de los fondos')
         ->assertSee('Sumas iguales')
         ->viewData('periodo');
     expect($periodo['debito'])->toBe(12500000.0)->and($periodo['credito'])->toBe(12500000.0);
@@ -97,7 +101,7 @@ test('los comprobantes se consultan por rango de fechas en Informes, uno por con
     file_put_contents($archivo, $respuesta->streamedContent());
     $valores = collect(IOFactory::load($archivo)->getActiveSheet()->toArray())->flatten()->filter()->values();
     unlink($archivo);
-    expect($valores)->toContain('COMPROBANTE CONTABLE DE CONTEO', 'COMPROBANTE CONTABLE DE CONTEO No. 2 — 17/11/2026', '11100507', 'CONSIGNACION CTA CORRIENTE BBVA CON CONTEO No.2', 'SUMAS IGUALES');
+    expect($valores)->toContain('COMPROBANTE CONTABLE DE CONTEO', 'FECHA', '17/11/2026', '11100507', 'CONSIGNACION CTA CORRIENTE BBVA CON CONTEO No.2', 'SUMAS IGUALES');
 
     // Está en Informes → Contables; la dirección anterior lleva allí y solo lo ve administración.
     $this->actingAs($this->admin)->get(route('conteos.index'))->assertSee(route('informes.comprobante-conteo.index'));

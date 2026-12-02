@@ -15,7 +15,8 @@
     <style>
         .cc-tabla th { background: #eeece1; text-align: center; }
         .cc-tabla td.num { text-align: right; white-space: nowrap; }
-        .cc-tabla tr.cc-conteo td { background: #f2f2f2; font-weight: 700; }
+        .cc-tabla td.cc-fecha { white-space: nowrap; }
+        .cc-tabla tr.cc-inicio-conteo td { border-top: 2px solid #8c8c8c; }
         .cc-tabla tr.cc-total td { background: #fff2cc; font-weight: 800; }
         .cc-tabla tr.cc-sin-cuenta td { background: #fff3cd; }
     </style>
@@ -38,6 +39,7 @@
         <table class="table table-bordered table-sm cc-tabla" id="comprobante-conteo">
             <thead>
                 <tr>
+                    <th>FECHA</th>
                     <th>CUENTA</th>
                     <th>CONCEPTO</th>
                     <th>TERCERO</th>
@@ -48,14 +50,11 @@
             </thead>
             <tbody>
                 @forelse ($periodo['comprobantes'] as $comprobante)
-                    <tr class="cc-conteo">
-                        <td colspan="6">
-                            COMPROBANTE CONTABLE DE CONTEO No. {{ $comprobante['conteo']->numero }} — {{ $comprobante['conteo']->fecha->format('d/m/Y') }}
-                            <a href="{{ route('conteos.seccion', [$comprobante['conteo'], 'gastos']) }}#aplicaciones" class="small fw-normal ms-2 d-print-none">Ver destino de los fondos</a>
-                        </td>
-                    </tr>
+                    {{-- La fecha del conteo lleva a su destino de los fondos. --}}
+                    @php($enlaceConteo = route('conteos.seccion', [$comprobante['conteo'], 'gastos']).'#aplicaciones')
                     @foreach ($comprobante['lineas'] as $linea)
-                        <tr @class(['cc-sin-cuenta' => $linea['sin_cuenta']])>
+                        <tr @class(['cc-sin-cuenta' => $linea['sin_cuenta'], 'cc-inicio-conteo' => $loop->first && ! $loop->parent->first])>
+                            <td class="cc-fecha"><a href="{{ $enlaceConteo }}" title="Conteo No. {{ $comprobante['conteo']->numero }}: ver destino de los fondos">{{ $comprobante['conteo']->fecha->format('d/m/Y') }}</a></td>
                             <td>{!! $linea['sin_cuenta'] ? '<span class="text-danger small">SIN DESTINO</span>' : e($linea['cuenta']) !!}</td>
                             <td>{{ $linea['concepto'] }}</td>
                             <td>{{ $linea['tercero'] }}</td>
@@ -66,13 +65,13 @@
                     @endforeach
                 @empty
                     <tr>
-                        <td colspan="6" class="text-center text-muted py-4">No hay conteos con consignaciones en el periodo.</td>
+                        <td colspan="7" class="text-center text-muted py-4">No hay conteos con consignaciones en el periodo.</td>
                     </tr>
                 @endforelse
             </tbody>
             <tfoot>
                 <tr class="cc-total">
-                    <td colspan="4" class="text-end">SUMAS IGUALES</td>
+                    <td colspan="5" class="text-end">SUMAS IGUALES</td>
                     <td class="num">{{ number_format($periodo['debito'], 0, ',', '.') }}</td>
                     <td class="num">{{ number_format($periodo['credito'], 0, ',', '.') }}</td>
                 </tr>
