@@ -12,7 +12,7 @@
     @include('nomina.partials.estilos')
 
     <x-page-header :title="'Consolidación de prestaciones al 31 de diciembre de '.$anio" icon="safe"
-        subtitle="Cesantías (promedio × días ÷ 360), intereses (12 % anual proporcional) y vacaciones que se deben según el libro de vacaciones (días × sueldo ÷ 30). Sin descuentos de salud ni pensión.">
+        subtitle="Cesantías (promedio × días ÷ 360), intereses (12 % anual proporcional) y vacaciones que se deben según el libro de vacaciones (días × promedio ÷ 30). Sin descuentos de salud ni pensión.">
         <form method="GET" action="{{ route('nomina.prestaciones.consolidacion') }}" class="d-flex gap-2 align-items-end">
             <div>
                 <label for="anio" class="form-label">AÑO</label>

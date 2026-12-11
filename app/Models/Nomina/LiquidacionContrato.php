@@ -13,8 +13,8 @@ class LiquidacionContrato extends Model
     protected $table = 'nomina_liquidaciones_contrato';
 
     protected $fillable = [
-        'empleado_id', 'fecha_ingreso', 'fecha_retiro', 'motivo_retiro', 'salario_base',
-        'dias_anio', 'dias_semestre', 'dias_contrato',
+        'empleado_id', 'fecha_ingreso', 'fecha_retiro', 'motivo_retiro', 'salario_base', 'base_manual',
+        'dias_anio', 'dias_semestre', 'dias_contrato', 'dias_sancion', 'dias_vacaciones',
         'sueldo_pendiente', 'recargos_nocturnos', 'recargos_festivos', 'auxilio_transporte',
         'cesantias', 'intereses_cesantias', 'prima', 'vacaciones',
         'salud', 'pension', 'otras_deducciones', 'neto_pagar', 'observaciones', 'elaborada_por',
@@ -27,6 +27,9 @@ class LiquidacionContrato extends Model
         'dias_anio' => 'integer',
         'dias_semestre' => 'integer',
         'dias_contrato' => 'integer',
+        'dias_sancion' => 'integer',
+        'dias_vacaciones' => 'float',
+        'base_manual' => 'boolean',
         'sueldo_pendiente' => 'float',
         'recargos_nocturnos' => 'float',
         'recargos_festivos' => 'float',

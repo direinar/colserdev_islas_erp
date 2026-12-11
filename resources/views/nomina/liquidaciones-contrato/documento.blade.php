@@ -45,6 +45,10 @@
             <tr><th>DÍAS TRABAJADOS EN ESTE AÑO</th><td>{{ $liquidacion->dias_anio }}</td></tr>
             <tr><th>DÍAS TRABAJADOS EN ESTE SEMESTRE</th><td>{{ $liquidacion->dias_semestre }}</td></tr>
             <tr><th>TOTAL DÍAS TRABAJADOS DURANTE EL CONTRATO</th><td>{{ number_format($liquidacion->dias_contrato, 0, ',', '.') }}</td></tr>
+            @if ($liquidacion->dias_sancion > 0)
+                <tr><th>DÍAS DE SANCIÓN DESCONTADOS</th><td>{{ $liquidacion->dias_sancion }}</td></tr>
+            @endif
+            <tr><th>DÍAS DE VACACIONES PENDIENTES (LIBRO DE VACACIONES)</th><td>{{ number_format($liquidacion->dias_vacaciones, 2, ',', '.') }}</td></tr>
             <tr><th>SALARIO BASE DE LIQUIDACIÓN</th><td>{{ $dinero($liquidacion->salario_base) }}</td></tr>
         </table>
 
@@ -59,7 +63,7 @@
                 <tr><td>Cesantías (base ÷ 360 × días del año)</td><td class="num">{{ $dinero($liquidacion->cesantias) }}</td></tr>
                 <tr><td>Intereses sobre cesantías (12 % anual)</td><td class="num">{{ $dinero($liquidacion->intereses_cesantias) }}</td></tr>
                 <tr><td>Prima de servicios (base ÷ 360 × días del semestre)</td><td class="num">{{ $dinero($liquidacion->prima) }}</td></tr>
-                <tr><td>Vacaciones pendientes (base ÷ 720 × días del año)</td><td class="num">{{ $dinero($liquidacion->vacaciones) }}</td></tr>
+                <tr><td>Vacaciones pendientes (base ÷ 30 × días que se deben)</td><td class="num">{{ $dinero($liquidacion->vacaciones) }}</td></tr>
                 <tr class="subtotal"><td>Subtotal prestaciones</td><td class="num">{{ $dinero($liquidacion->subtotalPrestaciones()) }}</td></tr>
                 <tr><td>Deducción EPS</td><td class="num">{{ $dinero($liquidacion->salud) }}</td></tr>
                 <tr><td>Deducción pensiones</td><td class="num">{{ $dinero($liquidacion->pension) }}</td></tr>

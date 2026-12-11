@@ -50,15 +50,37 @@ test('cuenta los dias como DAYS360 de la plantilla y liquida el contrato al reti
     $liquidacion = LiquidacionContrato::sole();
     expect($liquidacion->only(['salario_base', 'dias_anio', 'dias_semestre', 'dias_contrato', 'cesantias', 'intereses_cesantias', 'prima', 'vacaciones', 'salud', 'pension']))->toBe([
         'salario_base' => 2000000.0, 'dias_anio' => 232, 'dias_semestre' => 52, 'dias_contrato' => 262,
-        'cesantias' => 1288889.0, 'intereses_cesantias' => 99674.0, 'prima' => 288889.0, 'vacaciones' => 644444.0,
+        // Vacaciones del libro: 262 días desde el ingreso = 10,92 días × base ÷ 30.
+        'cesantias' => 1288889.0, 'intereses_cesantias' => 99674.0, 'prima' => 288889.0, 'vacaciones' => 727778.0,
         'salud' => 49136.0, 'pension' => 49136.0,
     ])
-        ->and($liquidacion->neto_pagar)->toBe(1228400 + 146600 + 1288889 + 99674 + 288889 + 644444 - 49136 - 49136 - 29550.0)
+        ->and($liquidacion->dias_vacaciones)->toBe(10.92)
+        ->and($liquidacion->neto_pagar)->toBe(1228400 + 146600 + 1288889 + 99674 + 288889 + 727778 - 49136 - 49136 - 29550.0)
         ->and($empleado->fresh())->activo->toBeFalse()->fecha_retiro->toDateString()->toBe('2026-08-22');
 
     $this->actingAs($this->admin)->get(route('nomina.liquidaciones-contrato.show', $liquidacion))
         ->assertOk()->assertSee('LIQUIDACIÓN CONTRATO DE TRABAJO')->assertSee('$ 1.288.889');
     $this->actingAs($this->admin)->get(route('nomina.liquidaciones-contrato.show', [$liquidacion, 'pdf' => 1]))->assertOk()->assertDownload();
+
+    // Comprobante de liquidación: cuadra y reversa la provisión de las prestaciones.
+    $comprobante = $this->actingAs($this->admin)->get(route('nomina.liquidaciones-contrato.show', $liquidacion))
+        ->assertSee('COMPROBANTE CONTABLE DE LIQUIDACIÓN DE CONTRATO Y PRESTACIONES SOCIALES')->viewData('comprobante');
+    expect($comprobante['debito'])->toBe($comprobante['credito'])
+        ->and(collect($comprobante['lineas'])->firstWhere('clave', 'banco')['credito'])->toBe($liquidacion->neto_pagar)
+        ->and(collect($comprobante['lineas'])->firstWhere('clave', 'reversa_pasivo')['debito'])->toBe($liquidacion->subtotalPrestaciones());
+
+    // Corregir: 10 días de sanción y salario base digitado.
+    $this->actingAs($this->admin)->get(route('nomina.liquidaciones-contrato.edit', $liquidacion))->assertOk()
+        ->assertSee('Corregir liquidación de contrato')->assertSee('Días de sanción a descontar')->assertSee('10,92 días pendientes');
+    $this->actingAs($this->admin)->put(route('nomina.liquidaciones-contrato.update', $liquidacion), [
+        'fecha_retiro' => '2026-08-22', 'motivo_retiro' => 'Finalización de contrato a término fijo',
+        'sueldo_pendiente' => 1228400, 'auxilio_transporte' => 146600, 'otras_deducciones' => 29550,
+        'dias_sancion' => 10, 'salario_base' => 1800000,
+    ])->assertSessionHasNoErrors()->assertRedirect(route('nomina.liquidaciones-contrato.show', $liquidacion));
+    expect($liquidacion->fresh()->only(['salario_base', 'base_manual', 'dias_anio', 'dias_semestre', 'dias_sancion', 'cesantias', 'prima']))->toBe([
+        'salario_base' => 1800000.0, 'base_manual' => true, 'dias_anio' => 222, 'dias_semestre' => 42, 'dias_sancion' => 10,
+        'cesantias' => round(1800000 / 360 * 222), 'prima' => round(1800000 / 2 / 180 * 42),
+    ])->and(LiquidacionContrato::count())->toBe(1);
 
     // La fecha de retiro no puede ser anterior al ingreso.
     $this->actingAs($this->admin)->post(route('nomina.liquidaciones-contrato.store'), [
@@ -125,9 +147,9 @@ test('consolida cesantias, intereses y vacaciones del año', function () {
     $rosa->vacaciones()->create(['fecha_inicio' => '2025-06-01', 'dias_disfrutados' => 15, 'periodo' => '2024-2025']);
 
     $fila = app(PrestacionesSocialesService::class)->consolidacion(2026)[0];
-    // Cesantías = promedio × días / 360; intereses 12 %; vacaciones = días que se deben × sueldo / 30; sin salud ni pensión.
+    // Cesantías = promedio × días / 360; intereses 12 %; vacaciones = días que se deben × promedio / 30; sin salud ni pensión.
     expect($fila)->toMatchArray(['dias' => 360, 'promedio' => 2000000.0, 'cesantias' => 2000000.0, 'intereses' => 240000.0,
-        'dias_vacaciones' => 30.0, 'vacaciones' => 1750905.0])
+        'dias_vacaciones' => 30.0, 'vacaciones' => 2000000.0])
         ->and($fila)->not->toHaveKeys(['salud', 'pension'])
         // La prima del segundo semestre no se ha pagado: queda pendiente.
         ->and($fila['prima_pendiente'])->toBeGreaterThan(0.0);
@@ -139,8 +161,8 @@ test('consolida cesantias, intereses y vacaciones del año', function () {
     $lineas = collect($comprobante['lineas']);
     expect($comprobante['debito'])->toBe($comprobante['credito'])
         ->and($lineas->firstWhere('clave', 'consolidado_cesantias|'.$rosa->id))->toMatchArray(['cuenta' => '251010', 'credito' => 2000000.0])
-        ->and($lineas->firstWhere('clave', 'vacaciones|'.$rosa->id))->toMatchArray(['cuenta' => '510539', 'debito' => 1750905.0])
-        ->and($lineas->firstWhere('clave', 'reversa_pasivo'))->toMatchArray(['cuenta' => '261025', 'debito' => 2000000.0 + 240000.0 + 1750905.0]);
+        ->and($lineas->firstWhere('clave', 'vacaciones|'.$rosa->id))->toMatchArray(['cuenta' => '510539', 'debito' => 2000000.0])
+        ->and($lineas->firstWhere('clave', 'reversa_pasivo'))->toMatchArray(['cuenta' => '261025', 'debito' => 2000000.0 + 240000.0 + 2000000.0]);
 });
 
 test('en termino fijo la prima va desde el ingreso salvo que las prestaciones se hayan liquidado al renovar', function () {

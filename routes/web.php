@@ -447,7 +447,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::get('prestaciones/prima', [PrestacionSocialController::class, 'prima'])->name('prestaciones.prima');
             Route::get('prestaciones/consolidacion', [PrestacionSocialController::class, 'consolidacion'])->name('prestaciones.consolidacion');
             Route::post('prestaciones/aplicar', [PrestacionSocialController::class, 'aplicar'])->name('prestaciones.aplicar');
-            Route::resource('liquidaciones-contrato', LiquidacionContratoController::class)->only(['index', 'create', 'store', 'show', 'destroy'])->parameters(['liquidaciones-contrato' => 'liquidacion']);
+            Route::resource('liquidaciones-contrato', LiquidacionContratoController::class)->only(['index', 'create', 'store', 'show', 'edit', 'update', 'destroy'])->parameters(['liquidaciones-contrato' => 'liquidacion']);
 
             // Formatos: control de vacaciones, dotación y certificación laboral.
             Route::get('vacaciones', [VacacionController::class, 'index'])->name('vacaciones.index');

@@ -177,7 +177,7 @@ class PrestacionesSocialesService
     /**
      * Consolidación de prestaciones al 31 de diciembre (hoja CONSOLIDACION PRESTAC). Las prestaciones
      * no tienen descuentos de salud ni pensión. Vacaciones: solo los días que se deben según el libro de
-     * vacaciones (causados menos disfrutados y pagados en dinero) × sueldo básico ÷ 30. Prima: solo la
+     * vacaciones (causados menos disfrutados y pagados en dinero) × promedio ÷ 30. Prima: solo la
      * del segundo semestre que no se ha pagado.
      *
      * @return list<array{empleado: Empleado, dias: int, meses: array<int, float>, total: float, promedio: float,
@@ -196,7 +196,7 @@ class PrestacionesSocialesService
                 $meses = $ingresos[$empleado->id] ?? [];
                 $promedio = $this->promedio($meses, $empleado, $fin);
                 $cesantias = round($promedio * $dias / 360);
-                $diasVacaciones = max($this->controlVacaciones($empleado, $fin)['saldo'], 0.0);
+                $diasVacaciones = $this->diasVacacionesPendientes($empleado, $this->hasta($empleado, $fin));
 
                 return [
                     'empleado' => $empleado,
@@ -206,8 +206,8 @@ class PrestacionesSocialesService
                     'promedio' => $promedio,
                     'cesantias' => $cesantias,
                     'intereses' => round($cesantias * 0.12 * $dias / 360),
-                    'dias_vacaciones' => $diasVacaciones,
-                    'vacaciones' => round((float) $empleado->salario_basico / 30 * $diasVacaciones),
+                    'dias_vacaciones' => round($diasVacaciones, 2),
+                    'vacaciones' => round($promedio / 30 * $diasVacaciones),
                     'prima_pendiente' => (float) ($primas[$empleado->id] ?? 0),
                     'sin_historial' => $meses === [],
                 ];
@@ -217,9 +217,12 @@ class PrestacionesSocialesService
     }
 
     /**
-     * Liquidación del contrato al retiro (hoja LIQUIDADOR PREST. SOC.).
+     * Liquidación del contrato al retiro (hoja LIQUIDADOR PREST. SOC.). Los días de sanción se
+     * descuentan de los días liquidados. Las vacaciones son los días que se deben según el libro de
+     * vacaciones (15 por cada 360 desde el ingreso, menos disfrutados y pagados en dinero) × base ÷ 30.
+     * El salario base se puede digitar para corregir la liquidación.
      *
-     * @param  array{sueldo_pendiente?: float, recargos_nocturnos?: float, recargos_festivos?: float, auxilio_transporte?: float, otras_deducciones?: float}  $pendientes
+     * @param  array{sueldo_pendiente?: float, recargos_nocturnos?: float, recargos_festivos?: float, auxilio_transporte?: float, otras_deducciones?: float, dias_sancion?: int, salario_base?: ?float}  $pendientes
      * @return array<string, mixed>
      */
     public function liquidarContrato(Empleado $empleado, CarbonImmutable $fechaRetiro, array $pendientes = []): array
@@ -227,9 +230,12 @@ class PrestacionesSocialesService
         $ingreso = CarbonImmutable::parse($empleado->fecha_ingreso);
         $inicioAnio = $fechaRetiro->startOfYear();
         $inicioSemestre = $fechaRetiro->month <= 6 ? $inicioAnio : $inicioAnio->setMonth(7);
-        $diasAnio = $this->dias360($ingreso->max($inicioAnio), $fechaRetiro);
-        $diasSemestre = $this->dias360($ingreso->max($inicioSemestre), $fechaRetiro);
-        $base = $this->salarioBaseLiquidacion($empleado, $fechaRetiro);
+        $sancion = (int) ($pendientes['dias_sancion'] ?? 0);
+        $diasAnio = max(0, $this->dias360($this->desde($empleado, $inicioAnio), $fechaRetiro) - $sancion);
+        $diasSemestre = max(0, $this->dias360($this->desde($empleado, $inicioSemestre), $fechaRetiro) - $sancion);
+        $baseManual = isset($pendientes['salario_base']) && (float) $pendientes['salario_base'] > 0;
+        $base = $baseManual ? (float) $pendientes['salario_base'] : $this->salarioBaseLiquidacion($empleado, $fechaRetiro);
+        $diasVacaciones = $this->diasVacacionesPendientes($empleado, $fechaRetiro, $sancion);
 
         $cesantias = round($base / 360 * $diasAnio);
         $parametros = ParametroLiquidacion::vigenteEn($fechaRetiro);
@@ -241,9 +247,12 @@ class PrestacionesSocialesService
             'fecha_ingreso' => $ingreso->toDateString(),
             'fecha_retiro' => $fechaRetiro->toDateString(),
             'salario_base' => round($base, 2),
+            'base_manual' => $baseManual,
             'dias_anio' => $diasAnio,
             'dias_semestre' => $diasSemestre,
             'dias_contrato' => $this->dias360($ingreso, $fechaRetiro),
+            'dias_sancion' => $sancion,
+            'dias_vacaciones' => round($diasVacaciones, 2),
             'sueldo_pendiente' => (float) ($pendientes['sueldo_pendiente'] ?? 0),
             'recargos_nocturnos' => (float) ($pendientes['recargos_nocturnos'] ?? 0),
             'recargos_festivos' => (float) ($pendientes['recargos_festivos'] ?? 0),
@@ -251,7 +260,7 @@ class PrestacionesSocialesService
             'cesantias' => $cesantias,
             'intereses_cesantias' => round($cesantias * 0.12 / 360 * $diasAnio),
             'prima' => round($base / 2 / 180 * $diasSemestre),
-            'vacaciones' => round($base / 2 / 360 * $diasAnio),
+            'vacaciones' => round($base / 30 * $diasVacaciones),
             'salud' => $salud,
             'pension' => $pension,
             'otras_deducciones' => (float) ($pendientes['otras_deducciones'] ?? 0),
@@ -262,6 +271,22 @@ class PrestacionesSocialesService
             - $datos['salud'] - $datos['pension'] - $datos['otras_deducciones'];
 
         return $datos;
+    }
+
+    /**
+     * Días de vacaciones que se deben a una fecha según el libro de vacaciones: 15 por cada 360 días
+     * desde el ingreso (sin los días de sanción) menos los disfrutados y pagados en dinero.
+     */
+    public function diasVacacionesPendientes(Empleado $empleado, CarbonInterface $fecha, int $diasSancion = 0): float
+    {
+        if (! $empleado->fecha_ingreso) {
+            return 0.0;
+        }
+        $dias = max(0, $this->dias360(CarbonImmutable::parse($empleado->fecha_ingreso), CarbonImmutable::parse($fecha)) - $diasSancion);
+        $registros = $empleado->relationLoaded('vacaciones') ? $empleado->vacaciones : $empleado->vacaciones()->get();
+        $tomados = (int) $registros->sum(fn ($registro): int => $registro->dias_disfrutados + $registro->dias_dinero);
+
+        return max($dias / 360 * 15 - $tomados, 0.0);
     }
 
     /**
