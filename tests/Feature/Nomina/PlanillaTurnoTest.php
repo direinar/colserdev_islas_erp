@@ -56,7 +56,7 @@ test('guarda los turnos y liquida recargos nocturnos, festivos y horas por seman
             '2026-11-10' => '',
             '2026-11-16' => $this->manana->id,
         ]],
-    ])->assertSessionHasNoErrors()->assertRedirect(route('nomina.planillas-turnos.edit', $planilla));
+    ])->assertSessionHasNoErrors()->assertRedirect(route('nomina.planillas-turnos.edit', [$planilla, 'vista' => 'empleados']));
 
     $fila = app(PlanillaTurnosService::class)->resumen($planilla)[$rosa->id];
 
@@ -124,11 +124,61 @@ test('muestra la programacion y la planilla de turnos para imprimir', function (
     $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.index'))->assertOk()->assertSee('NOVIEMBRE 2026');
     $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', $planilla))
         ->assertOk()
+        ->assertSee('name="programacion[2026-11-03]['.$this->noche->id.'][]"', false)
+        ->assertSee('Copiar semana anterior');
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', [$planilla, 'vista' => 'empleados']))
+        ->assertOk()
         ->assertSee('name="turnos['.$rosa->id.'][2026-11-03]"', false)
         ->assertSee('Copiar semana anterior');
     $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.show', $planilla))
         ->assertOk()
         ->assertSeeInOrder(['ROSA', 'Descanso', '10PM-6AM']);
+});
+
+test('programa por turno con uno o varios operarios por dia', function () {
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+    $rosa = Empleado::factory()->create(['nombre_corto' => 'ROSA']);
+    $maria = Empleado::factory()->create(['nombre_corto' => 'MARIA']);
+
+    // El turno de la noche del 3 lo cubren dos operarios; la mañana del 4, uno.
+    $this->actingAs($this->admin)->put(route('nomina.planillas-turnos.update', $planilla), [
+        'vista' => 'turnos',
+        'programacion' => [
+            '2026-11-03' => [$this->noche->id => [$rosa->id, $maria->id]],
+            '2026-11-04' => [$this->manana->id => [$rosa->id]],
+        ],
+    ])->assertSessionHasNoErrors()->assertRedirect(route('nomina.planillas-turnos.edit', [$planilla, 'vista' => 'turnos']));
+
+    expect($planilla->asignaciones()->count())->toBe(3)
+        ->and($planilla->asignaciones()->whereDate('fecha', '2026-11-03')->pluck('empleado_id')->sort()->values()->all())->toBe(collect([$rosa->id, $maria->id])->sort()->values()->all());
+
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', $planilla))->assertOk()->assertSee('MARIA, ROSA');
+
+    // Un operario no queda en dos turnos el mismo día.
+    $this->actingAs($this->admin)->put(route('nomina.planillas-turnos.update', $planilla), [
+        'vista' => 'turnos',
+        'programacion' => ['2026-11-05' => [$this->noche->id => [$rosa->id], $this->manana->id => [$rosa->id]]],
+    ])->assertSessionHasErrors(['turnos' => 'ROSA quedó en dos turnos el 05/11.']);
+    expect($planilla->asignaciones()->count())->toBe(3);
+});
+
+test('las horas de la primera semana incluyen los dias del mes anterior', function () {
+    $rosa = Empleado::factory()->create(['nombre_corto' => 'ROSA', 'fecha_ingreso' => '2024-01-01']);
+    $noviembre = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+    $diciembre = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 12]);
+    $servicio = app(PlanillaTurnosService::class);
+
+    // La semana 1 de diciembre va del domingo 29 de noviembre al sábado 5 de diciembre.
+    $servicio->guardar($noviembre, [$rosa->id => ['2026-11-29' => $this->manana->id, '2026-11-30' => $this->manana->id]]);
+    $servicio->guardar($diciembre, [$rosa->id => ['2026-12-01' => $this->manana->id]]);
+
+    $fila = $servicio->resumen($diciembre)[$rosa->id];
+    expect($fila['semanas'][0])->toBe(24.0)
+        ->and($fila['horas_trabajadas'])->toBe(8.0)
+        ->and(array_keys($fila['fuera']))->toBe(['2026-11-29', '2026-11-30']);
+
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', [$diciembre, 'vista' => 'empleados']))->assertOk()
+        ->assertSee('<td class="dia-fuera" data-posicion="0">6AM-2PM</td>', false);
 });
 
 test('no se elimina un empleado ni un turno que ya tienen turnos en planillas', function () {

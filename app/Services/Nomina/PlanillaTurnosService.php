@@ -120,6 +120,35 @@ class PlanillaTurnosService
     }
 
     /**
+     * Convierte la programación por turno (filas = turnos, en cada día uno o varios operarios)
+     * al formato por empleado de guardar(). Un operario no puede quedar en dos turnos el mismo día.
+     *
+     * @param  array<string, array<int|string, list<int|string>>>  $programacion  Y-m-d => [turno_id => [empleado_id, ...]]
+     * @return array<int, array<string, int>> empleado_id => [Y-m-d => turno_id]
+     */
+    public function desdeProgramacion(PlanillaTurno $planilla, array $programacion): array
+    {
+        $nombres = $this->empleados($planilla)->pluck('nombre_corto', 'id');
+        $porEmpleado = [];
+
+        foreach ($programacion as $fecha => $turnos) {
+            foreach ((array) $turnos as $turnoId => $empleados) {
+                foreach (array_unique(array_map('intval', (array) $empleados)) as $empleadoId) {
+                    if (isset($porEmpleado[$empleadoId][$fecha])) {
+                        $dia = CarbonImmutable::createFromFormat('!Y-m-d', (string) $fecha);
+                        throw ValidationException::withMessages([
+                            'turnos' => ($nombres[$empleadoId] ?? 'Un operario').' quedó en dos turnos el '.($dia ? $dia->format('d/m') : $fecha).'.',
+                        ]);
+                    }
+                    $porEmpleado[$empleadoId][(string) $fecha] = (int) $turnoId;
+                }
+            }
+        }
+
+        return $porEmpleado;
+    }
+
+    /**
      * Vuelve a calcular las horas de todos los turnos con los parámetros y festivos actuales.
      */
     public function recalcular(PlanillaTurno $planilla): void
@@ -141,10 +170,13 @@ class PlanillaTurnosService
     }
 
     /**
-     * Resumen por empleado: turnos por día, horas por semana y totales y valores del mes.
+     * Resumen por empleado: turnos por día, horas por semana y totales y valores del mes. Las semanas
+     * que empiezan o terminan en otro mes suman también los turnos de esos días programados en la
+     * planilla del mes vecino ("fuera"), para que el total de la semana sea completo.
      *
      * @return array<int, array{
      *     dias: array<string, AsignacionTurno>,
+     *     fuera: array<string, AsignacionTurno>,
      *     semanas: list<float>,
      *     horas_trabajadas: float,
      *     horas_nocturnas: float,
@@ -158,12 +190,27 @@ class PlanillaTurnosService
         $semanas = $this->semanas($planilla);
         $parametros = ParametroLiquidacion::orderByDesc('vigente_desde')->get();
         $asignaciones = $planilla->asignaciones()->with('turno')->get()->groupBy('empleado_id');
+        $diasFuera = collect($semanas)->flatten()
+            ->reject(fn (CarbonImmutable $dia): bool => $dia->month === $planilla->mes)
+            ->map(fn (CarbonImmutable $dia): string => $dia->toDateString())->values()->all();
+        $deOtrasPlanillas = AsignacionTurno::query()->with('turno')
+            ->where('planilla_turno_id', '!=', $planilla->id)
+            ->where(function ($query) use ($diasFuera): void {
+                $query->whereRaw('1 = 0');
+                foreach ($diasFuera as $dia) {
+                    $query->orWhereDate('fecha', $dia);
+                }
+            })
+            ->get()
+            ->groupBy('empleado_id');
         $resumen = [];
 
         foreach ($this->empleados($planilla) as $empleado) {
             $dias = [];
+            $fuera = $deOtrasPlanillas->get($empleado->id, collect())->keyBy(fn (AsignacionTurno $asignacion): string => $asignacion->fecha->toDateString())->all();
             $fila = [
                 'dias' => [],
+                'fuera' => $fuera,
                 'semanas' => array_fill(0, count($semanas), 0.0),
                 'horas_trabajadas' => 0.0,
                 'horas_nocturnas' => 0.0,
@@ -185,7 +232,8 @@ class PlanillaTurnosService
 
             foreach ($semanas as $indice => $semana) {
                 foreach ($semana as $dia) {
-                    $fila['semanas'][$indice] += isset($dias[$dia->toDateString()]) ? $dias[$dia->toDateString()]->horas_trabajadas : 0;
+                    $asignacion = $dias[$dia->toDateString()] ?? $fuera[$dia->toDateString()] ?? null;
+                    $fila['semanas'][$indice] += $asignacion?->horas_trabajadas ?? 0;
                 }
             }
 

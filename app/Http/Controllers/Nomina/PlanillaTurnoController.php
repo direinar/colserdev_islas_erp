@@ -62,7 +62,10 @@ class PlanillaTurnoController extends Controller
         ]);
     }
 
-    public function edit(PlanillaTurno $planillas_turno): View|RedirectResponse
+    /**
+     * Programar: por turno (filas = turnos, en cada día los operarios) o por empleado.
+     */
+    public function edit(Request $request, PlanillaTurno $planillas_turno): View|RedirectResponse
     {
         if ($planillas_turno->estaCerrada()) {
             return redirect()
@@ -75,6 +78,7 @@ class PlanillaTurnoController extends Controller
 
         return view('nomina.planillas-turnos.edit', [
             'planilla' => $planillas_turno,
+            'vista' => $request->query('vista') === 'empleados' ? 'empleados' : 'turnos',
             'semanas' => $this->planillas->semanas($planillas_turno),
             'empleados' => $this->planillas->empleados($planillas_turno),
             'resumen' => $resumen,
@@ -96,15 +100,21 @@ class PlanillaTurnoController extends Controller
         }
 
         $validated = $request->validate([
+            'vista' => ['nullable', Rule::in(['turnos', 'empleados'])],
             'turnos' => ['nullable', 'array'],
+            'programacion' => ['nullable', 'array'],
             'observaciones' => ['nullable', 'string', 'max:2000'],
         ]);
+        $vista = $validated['vista'] ?? 'empleados';
 
-        $this->planillas->guardar($planillas_turno, $validated['turnos'] ?? []);
+        $turnos = $vista === 'turnos'
+            ? $this->planillas->desdeProgramacion($planillas_turno, $validated['programacion'] ?? [])
+            : ($validated['turnos'] ?? []);
+        $this->planillas->guardar($planillas_turno, $turnos);
         $planillas_turno->update(['observaciones' => $validated['observaciones'] ?? null]);
 
         return redirect()
-            ->route('nomina.planillas-turnos.edit', $planillas_turno)
+            ->route('nomina.planillas-turnos.edit', [$planillas_turno, 'vista' => $vista])
             ->with('success', 'Turnos guardados y horas recalculadas.');
     }
 

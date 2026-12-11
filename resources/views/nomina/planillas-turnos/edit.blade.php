@@ -8,7 +8,7 @@
     <div class="container-fluid">
 
         <x-page-header :title="'Programar turnos · '.$planilla->nombreDelMes()" icon="calendar-week"
-            subtitle="Seleccione el turno de cada empleado por día; deje «—» en los días de descanso. Las horas se calculan al guardar.">
+            :subtitle="$vista === 'turnos' ? 'Primero los horarios: en cada turno y día elija el operario, o varios si el turno lleva más de uno. Las horas se calculan al guardar.' : 'Seleccione el turno de cada empleado por día; deje «—» en los días de descanso. Las horas se calculan al guardar.'">
             <a href="{{ route('nomina.planillas-turnos.show', $planilla) }}" class="btn btn-light">Ver turnos</a>
             <a href="{{ route('nomina.planillas-turnos.liquidacion', $planilla) }}" class="btn btn-light">Recargos</a>
             <a href="{{ route('nomina.planillas-turnos.index') }}" class="btn btn-light">Volver</a>
@@ -20,6 +20,11 @@
 
         @include('nomina.partials.errores-formulario')
 
+        <div class="btn-group mb-2" role="group" aria-label="Forma de programar">
+            <a href="{{ route('nomina.planillas-turnos.edit', [$planilla, 'vista' => 'turnos']) }}" class="btn btn-sm {{ $vista === 'turnos' ? 'btn-primary' : 'btn-outline-primary' }}">Por turno</a>
+            <a href="{{ route('nomina.planillas-turnos.edit', [$planilla, 'vista' => 'empleados']) }}" class="btn btn-sm {{ $vista === 'empleados' ? 'btn-primary' : 'btn-outline-primary' }}">Por empleado</a>
+        </div>
+
         @if ($empleados->isEmpty())
             <div class="alert alert-warning">
                 No hay empleados con «Sobresueldos y recargos» vinculados en este mes.
@@ -29,10 +34,13 @@
             <div class="alert alert-warning">
                 No hay turnos activos. <a href="{{ route('nomina.turnos.create') }}">Cree los turnos</a> antes de programar.
             </div>
+        @elseif ($vista === 'turnos')
+            @include('nomina.planillas-turnos.por-turno')
         @else
             <form method="POST" action="{{ route('nomina.planillas-turnos.update', $planilla) }}">
                 @csrf
                 @method('PUT')
+                <input type="hidden" name="vista" value="empleados">
 
                 @foreach ($semanas as $indice => $semana)
                     <div class="d-flex justify-content-between align-items-center mt-3 mb-1">
@@ -77,7 +85,7 @@
                                                     </select>
                                                 </td>
                                             @else
-                                                <td class="dia-fuera" data-posicion="{{ $posicion }}"></td>
+                                                <td class="dia-fuera" data-posicion="{{ $posicion }}">{{ $resumen[$empleado->id]['fuera'][$dia->toDateString()]->turno->nombre ?? '' }}</td>
                                             @endif
                                         @endforeach
                                         <td>{{ (float) $resumen[$empleado->id]['semanas'][$indice] }}</td>
@@ -95,7 +103,7 @@
 
                 <div class="d-flex gap-2 mb-4">
                     <button type="submit" class="btn btn-primary">Guardar turnos</button>
-                    <span class="small text-muted align-self-center">La columna «Horas» muestra lo guardado; se actualiza al guardar.</span>
+                    <span class="small text-muted align-self-center">La columna «Horas» muestra lo guardado (incluye los días del mes vecino de la semana); se actualiza al guardar.</span>
                 </div>
             </form>
         @endif
