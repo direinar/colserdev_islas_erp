@@ -1,6 +1,6 @@
 {{--
     Desprendibles de nómina (hoja NOMINA, bloque "DESPRENDIBLE DE NOMINA DEL MES DE"): uno por empleado,
-    dos por hoja carta. Sirve para imprimir en el navegador ($paraPdf = false) y para el PDF (DomPDF).
+    dos por hoja carta (media hoja, $porPagina = 2) o uno por hoja ($porPagina = 1). Sirve para imprimir en el navegador ($paraPdf = false) y para el PDF (DomPDF).
 --}}
 @php
     $dinero = fn (float $valor): string => '$ '.number_format($valor, 0, ',', '.');
@@ -8,6 +8,7 @@
     $horas = fn (float $valor): string => $valor > 0 ? rtrim(rtrim(number_format($valor, 2, ',', '.'), '0'), ',') : '';
     $parametros = $liquidacion->parametros;
     $borrador = ! $liquidacion->estaAprobada();
+    $porPagina ??= 2;
 @endphp
 <!DOCTYPE html>
 <html lang="es">
@@ -38,9 +39,14 @@
         .firma td { width: 50%; vertical-align: bottom; padding: 0 10px; }
         .linea { border-top: 1px solid #111; padding-top: 2px; }
         @media print { .acciones { display: none; } .desprendible { margin-bottom: 8mm; } }
+        /* Media hoja: dos desprendibles por hoja carta. */
+        .media-hoja .desprendible { height: 118mm; overflow: hidden; margin-bottom: 6mm; padding: 5px 8px; font-size: 8.5px; }
+        .media-hoja table.conceptos th, .media-hoja table.conceptos td { padding: 1px 4px; }
+        .media-hoja .firma { margin-top: 8px; }
+        @media print { .media-hoja .desprendible { margin-bottom: 6mm; } }
     </style>
 </head>
-<body>
+<body class="{{ $porPagina === 2 ? 'media-hoja' : '' }}">
     @unless ($paraPdf)
         <div class="acciones">
             <button type="button" onclick="window.print()">Imprimir</button>
@@ -52,7 +58,7 @@
             $salarioDia = $fila->salario_basico / 30;
             $empleado = $fila->empleado;
         @endphp
-        <div class="desprendible {{ $loop->iteration % 2 === 0 && ! $loop->last ? 'salto' : '' }}">
+        <div class="desprendible {{ $loop->iteration % $porPagina === 0 && ! $loop->last ? 'salto' : '' }}">
             <table class="encabezado">
                 <tr>
                     <td>
@@ -63,9 +69,9 @@
                         <div>{{ config('nomina.establecimiento') }}</div>
                     </td>
                     <td>
-                        <div class="titulo">DESPRENDIBLE DE NÓMINA DEL MES DE {{ $liquidacion->nombreDelMes() }}</div>
+                        <div class="titulo">DESPRENDIBLE DE {{ $liquidacion->titulo() }}</div>
                         @if ($borrador)
-                            <div class="borrador">BORRADOR — NÓMINA SIN APROBAR</div>
+                            <div class="borrador">BORRADOR — NÓMINA SIN CERRAR</div>
                         @endif
                     </td>
                 </tr>

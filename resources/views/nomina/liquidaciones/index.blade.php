@@ -8,7 +8,7 @@
     @include('nomina.partials.estilos')
 
     <x-page-header title="Nómina del mes" icon="cash-coin"
-        subtitle="Liquidación mensual: devengados, deducciones, aportes, provisiones, forma de pago, contabilización y desprendibles." />
+        subtitle="Liquidación mensual y nóminas adicionales de liquidación de prestaciones sociales: devengados, deducciones, aportes parafiscales, provisiones, forma de pago, comprobantes y desprendibles." />
 
     @if (session('error'))
         <div class="alert alert-danger">{{ session('error') }}</div>
@@ -22,7 +22,15 @@
         <div class="card-body">
             <form method="POST" action="{{ route('nomina.nominas.store') }}" class="row g-2 align-items-end">
                 @csrf
-                <div class="col-sm-4 col-md-3">
+                <div class="col-sm-12 col-md-3">
+                    <label for="campo-tipo" class="form-label">Nómina</label>
+                    <select id="campo-tipo" name="tipo" class="form-select">
+                        @foreach (\App\Models\Nomina\LiquidacionNomina::TIPOS as $clave => $nombre)
+                            <option value="{{ $clave }}" @selected(old('tipo', 'mensual') === $clave)>{{ $nombre }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-sm-4 col-md-2">
                     <label for="campo-mes" class="form-label">Mes</label>
                     <select id="campo-mes" name="mes" class="form-select" required>
                         @foreach (range(1, 12) as $mes)
@@ -37,12 +45,12 @@
                     <input id="campo-anio" type="number" name="anio" class="form-control" min="2020" max="2100"
                         value="{{ old('anio', $siguiente->year) }}" required>
                 </div>
-                <div class="col-sm-5 col-md-3">
-                    <button type="submit" class="btn btn-primary w-100"><i class="bi bi-plus-circle" aria-hidden="true"></i> Crear nómina del mes</button>
+                <div class="col-sm-5 col-md-2">
+                    <button type="submit" class="btn btn-primary w-100"><i class="bi bi-plus-circle" aria-hidden="true"></i> Crear nómina</button>
                 </div>
-                <div class="col-md-4 small text-muted">
-                    Incluye a los empleados vinculados en el mes con 30 días (o los proporcionales si ingresaron o se retiraron)
-                    y toma los recargos de la planilla de turnos.
+                <div class="col-md-3 small text-muted">
+                    <strong>Del mes:</strong> empleados vinculados con 30 días (o proporcionales) y recargos de la planilla de turnos.
+                    <strong>De prestaciones:</strong> nómina adicional del mes para pagar prima, cesantías o intereses; también se crea desde Prima semestral.
                 </div>
             </form>
         </div>
@@ -53,6 +61,7 @@
             <thead class="table-primary">
                 <tr>
                     <th>Mes</th>
+                    <th>Nómina</th>
                     <th>Estado</th>
                     <th class="text-end">Empleados</th>
                     <th class="text-end">Neto a pagar</th>
@@ -64,8 +73,9 @@
                 @forelse ($liquidaciones as $liquidacion)
                     <tr>
                         <td class="fw-semibold"><a href="{{ route('nomina.nominas.show', $liquidacion) }}">{{ $liquidacion->nombreDelMes() }}</a></td>
+                        <td>{{ \App\Models\Nomina\LiquidacionNomina::TIPOS[$liquidacion->tipo] ?? $liquidacion->tipo }} <span class="small text-muted">No. {{ $liquidacion->id }}</span></td>
                         <td>
-                            <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAprobada() ? 'Aprobada' : 'Borrador' }}</span>
+                            <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAprobada() ? 'Cerrada' : 'Abierta' }}</span>
                             @if ($liquidacion->aprobada_por)
                                 <div class="small text-muted">{{ $liquidacion->aprobada_por }} · {{ $liquidacion->aprobada_at?->format('d/m/Y') }}</div>
                             @endif
@@ -85,7 +95,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="text-center text-muted py-4">Aún no hay nóminas. Cree la del mes con el formulario de arriba.</td>
+                        <td colspan="7" class="text-center text-muted py-4">Aún no hay nóminas. Cree la del mes con el formulario de arriba.</td>
                     </tr>
                 @endforelse
             </tbody>

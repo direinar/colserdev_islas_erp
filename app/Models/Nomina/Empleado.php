@@ -28,6 +28,7 @@ class Empleado extends Model
         'fecha_ingreso',
         'tipo_contrato',
         'fecha_vencimiento_contrato',
+        'prestaciones_liquidadas_hasta',
         'salario_basico',
         'recibe_auxilio_transporte',
         'aplica_recargos',
@@ -47,6 +48,7 @@ class Empleado extends Model
     protected $casts = [
         'fecha_ingreso' => 'date',
         'fecha_vencimiento_contrato' => 'date',
+        'prestaciones_liquidadas_hasta' => 'date',
         'fecha_retiro' => 'date',
         'salario_basico' => 'decimal:2',
         'recibe_auxilio_transporte' => 'boolean',

@@ -10,8 +10,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Nómina del mes (hoja NOMINA de la plantilla): un registro por mes con una fila por empleado.
- * En BORRADOR se digitan las novedades; APROBADA queda fija y alimenta los acumulados.
+ * Nómina (hoja NOMINA de la plantilla) con una fila por empleado. Cada mes tiene una nómina
+ * MENSUAL y puede tener nóminas adicionales de LIQUIDACIÓN DE PRESTACIONES SOCIALES (prima,
+ * cesantías, intereses). En BORRADOR (abierta) se digitan las novedades; al cerrarla (APROBADA)
+ * queda fija y alimenta los acumulados.
  */
 class LiquidacionNomina extends Model
 {
@@ -22,11 +24,25 @@ class LiquidacionNomina extends Model
 
     public const ESTADO_APROBADA = 'aprobada';
 
+    public const TIPO_MENSUAL = 'mensual';
+
+    public const TIPO_PRESTACIONES = 'prestaciones';
+
+    /**
+     * @var array<string, string>
+     */
+    public const TIPOS = [
+        self::TIPO_MENSUAL => 'Nómina del mes',
+        self::TIPO_PRESTACIONES => 'Nómina de liquidación de prestaciones sociales',
+    ];
+
     protected $table = 'nomina_liquidaciones';
 
     protected $fillable = [
         'anio',
         'mes',
+        'tipo',
+        'descripcion',
         'parametro_liquidacion_id',
         'estado',
         'observaciones',
@@ -71,6 +87,21 @@ class LiquidacionNomina extends Model
         return mb_strtoupper($this->inicioDelMes()->locale('es')->translatedFormat('F Y'));
     }
 
+    public function esMensual(): bool
+    {
+        return ($this->tipo ?? self::TIPO_MENSUAL) === self::TIPO_MENSUAL;
+    }
+
+    /**
+     * NÓMINA DEL MES DE NOVIEMBRE 2026 o NÓMINA DE LIQUIDACIÓN DE PRESTACIONES SOCIALES MES DE NOVIEMBRE 2026.
+     */
+    public function titulo(): string
+    {
+        return $this->esMensual()
+            ? 'NÓMINA DEL MES DE '.$this->nombreDelMes()
+            : 'NÓMINA DE LIQUIDACIÓN DE PRESTACIONES SOCIALES MES DE '.$this->nombreDelMes();
+    }
+
     public function estaAprobada(): bool
     {
         return $this->estado === self::ESTADO_APROBADA;
@@ -78,6 +109,10 @@ class LiquidacionNomina extends Model
 
     public function planillaTurnos(): ?PlanillaTurno
     {
+        if (! $this->esMensual()) {
+            return null;
+        }
+
         return PlanillaTurno::query()->where('anio', $this->anio)->where('mes', $this->mes)->first();
     }
 }

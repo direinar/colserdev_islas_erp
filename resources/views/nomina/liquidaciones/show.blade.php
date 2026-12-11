@@ -34,9 +34,9 @@
         ['SUBTOTAL OTROS DESCUENTOS', fn ($fila) => $fila->anticipos + $fila->faltantes, 'subtotal'],
         ['TOTAL DEDUCCIONES', 'total_deducciones', 'subtotal'],
         ['NETO A PAGAR POR EMPLEADO', 'neto_pagar', 'total'],
-        ['APORTES DEL EMPLEADOR', null, 'seccion'],
+        ['APORTES PARAFISCALES', null, 'seccion'],
         ['PENSIÓN ('.$porcentaje($parametros?->porcentaje_pension_empleador).')', 'aporte_pension', ''],
-        ['SALUD ('.$porcentaje($parametros?->porcentaje_salud_empleador).')', 'aporte_salud', ''],
+        ['EPS ('.$porcentaje($parametros?->porcentaje_salud_empleador).') — no entra al costo total', 'aporte_salud', ''],
         ['RIESGOS LABORALES ('.$porcentaje($parametros?->porcentaje_riesgos_laborales).')', 'aporte_riesgos', ''],
         ['CAJA DE COMPENSACIÓN ('.$porcentaje($parametros?->porcentaje_caja_compensacion).')', 'aporte_caja', ''],
         ['TOTAL APORTES', fn ($fila) => $fila->totalAportes(), 'subtotal'],
@@ -46,7 +46,7 @@
         ['VACACIONES ('.$porcentaje($parametros?->porcentaje_provision_vacaciones).')', 'provision_vacaciones', ''],
         ['PRIMA LEGAL ('.$porcentaje($parametros?->porcentaje_provision_prima).')', 'provision_prima', ''],
         ['TOTAL PROVISIONES', fn ($fila) => $fila->totalProvisiones(), 'subtotal'],
-        ['COSTO TOTAL DE LA NÓMINA', 'costo_total', 'total'],
+        ['COSTO TOTAL DE LA NÓMINA (SIN SALUD)', 'costo_total', 'total'],
     ];
     $valor = fn ($fila, $campo): float => (float) (is_callable($campo) ? $campo($fila) : $fila->{$campo});
 @endphp
@@ -54,28 +54,9 @@
 @section('content')
     @include('nomina.partials.estilos')
 
-    <x-page-header :title="'Nómina · '.$liquidacion->nombreDelMes()" icon="cash-coin"
-        :subtitle="'Parámetros: '.($parametros?->descripcion ?? 'sin vigencia').' · Hora ordinaria $'.number_format($parametros?->valorHoraOrdinaria() ?? 0, 0, ',', '.').' · Auxilio de transporte $'.number_format((float) $parametros?->auxilio_transporte, 0, ',', '.')">
+    <x-page-header :title="($liquidacion->esMensual() ? 'Nómina · ' : 'Nómina de prestaciones sociales · ').$liquidacion->nombreDelMes()" icon="cash-coin"
+        :subtitle="$liquidacion->titulo().' · No. '.$liquidacion->id.' · Parámetros: '.($parametros?->descripcion ?? 'sin vigencia').' · Hora ordinaria $'.number_format($parametros?->valorHoraOrdinaria() ?? 0, 0, ',', '.').' · Auxilio de transporte $'.number_format((float) $parametros?->auxilio_transporte, 0, ',', '.')">
         <button type="button" class="btn btn-outline-light btn-sm" onclick="window.print()"><i class="bi bi-printer" aria-hidden="true"></i> Imprimir</button>
-        <a href="{{ route('nomina.nominas.desprendibles', $liquidacion) }}" class="btn btn-outline-light btn-sm" target="_blank">
-            <i class="bi bi-receipt" aria-hidden="true"></i> Desprendibles
-        </a>
-        @if ($editable)
-            <form method="POST" action="{{ route('nomina.nominas.aprobar', $liquidacion) }}" class="d-inline" data-sin-aviso
-                onsubmit="return confirm('¿Aprobar la nómina de {{ $liquidacion->nombreDelMes() }}? Quedará fija y alimentará los acumulados.');">
-                @csrf
-                @method('PATCH')
-                <button type="submit" class="btn btn-light btn-sm"><i class="bi bi-check2-circle" aria-hidden="true"></i> Aprobar nómina</button>
-            </form>
-        @else
-            <form method="POST" action="{{ route('nomina.nominas.reabrir', $liquidacion) }}" class="d-inline" data-sin-aviso
-                onsubmit="return confirm('¿Devolver la nómina a borrador para modificarla?');">
-                @csrf
-                @method('PATCH')
-                <button type="submit" class="btn btn-outline-light btn-sm"><i class="bi bi-unlock" aria-hidden="true"></i> Reabrir</button>
-            </form>
-        @endif
-        <a href="{{ route('nomina.nominas.index') }}" class="btn btn-outline-light btn-sm">Volver</a>
     </x-page-header>
 
     @if (session('error'))
@@ -87,11 +68,12 @@
     @include('nomina.partials.errores-formulario')
 
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAprobada() ? 'APROBADA' : 'BORRADOR' }}</span>
+        <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAprobada() ? 'CERRADA' : 'ABIERTA' }}</span>
         @if ($liquidacion->estaAprobada())
-            <span class="small text-muted">por {{ $liquidacion->aprobada_por }} el {{ $liquidacion->aprobada_at?->format('d/m/Y H:i') }}. Para corregirla use «Reabrir».</span>
+            <span class="small text-muted">Cerrada por {{ $liquidacion->aprobada_por }} el {{ $liquidacion->aprobada_at?->format('d/m/Y H:i') }}. Para corregirla use «Reabrir».</span>
         @else
-            <span class="small text-muted">Digite las novedades, guarde y revise. Al aprobar, la nómina queda fija y alimenta los acumulados y certificados.</span>
+            <span class="small text-muted">Cómo se cierra: 1) digite las novedades y «Guardar y calcular»; 2) revise los avisos, la forma de pago y los comprobantes; 3) «Cerrar nómina».
+                Al cerrarla queda fija, {{ $liquidacion->esMensual() ? 'cierra la planilla de turnos del mes y ' : '' }}alimenta los acumulados, las prestaciones y los certificados.</span>
         @endif
     </div>
 
@@ -105,12 +87,12 @@
         <div class="nm-kpi nm-azul"><span class="nm-kpi-icono"><i class="bi bi-wallet2" aria-hidden="true"></i></span>
             <span><span class="nm-kpi-valor d-block" id="kpi-neto">{{ $dinero($totales['neto_pagar']) }}</span><span class="nm-kpi-titulo">Neto a pagar</span></span></div>
         <div class="nm-kpi nm-morado"><span class="nm-kpi-icono"><i class="bi bi-building" aria-hidden="true"></i></span>
-            <span><span class="nm-kpi-valor d-block">{{ $dinero($totales['costo_total']) }}</span><span class="nm-kpi-titulo">Costo total (con aportes y provisiones)</span></span></div>
+            <span><span class="nm-kpi-valor d-block">{{ $dinero($totales['costo_total']) }}</span><span class="nm-kpi-titulo">Costo total (aportes y provisiones, sin salud)</span></span></div>
     </div>
 
     @if ($alertas)
         <div class="alert alert-warning small d-print-none" id="alertas-nomina">
-            <strong><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Revise antes de aprobar:</strong>
+            <strong><i class="bi bi-exclamation-triangle-fill" aria-hidden="true"></i> Revise antes de cerrar la nómina:</strong>
             <ul class="mb-0">
                 @foreach ($alertas as $alerta)
                     <li>{{ $alerta }}</li>
@@ -119,8 +101,32 @@
         </div>
     @endif
 
+    @php($pestanas = ['novedades' => ['pencil-square', 'Novedades'], 'nomina' => ['table', 'Nómina'], 'pago' => ['bank', 'Forma de pago']]
+        + ($parafiscales ? ['parafiscales' => ['building', 'Parafiscales a pagar']] : [])
+        + ['contable' => ['journal-text', 'Comprobantes contables'], 'desprendibles' => ['receipt', 'Desprendibles']])
+    {{-- Comandos de la nómina junto a las pestañas (donde está Novedades). --}}
+    <div class="d-flex flex-wrap justify-content-end gap-2 mb-2 nm-acciones d-print-none" id="comandos-nomina">
+        <a href="{{ route('nomina.nominas.index') }}" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left" aria-hidden="true"></i> Volver</a>
+        <a href="{{ route('nomina.nominas.desprendibles', $liquidacion) }}" class="btn btn-sm btn-outline-secondary" target="_blank"><i class="bi bi-receipt" aria-hidden="true"></i> Desprendibles</a>
+        @if ($editable)
+            <form method="POST" action="{{ route('nomina.nominas.aprobar', $liquidacion) }}" class="d-inline" data-sin-aviso
+                onsubmit="return confirm('¿Cerrar la {{ mb_strtolower($liquidacion->titulo()) }}? Quedará fija y alimentará los acumulados.');">
+                @csrf
+                @method('PATCH')
+                <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-lock" aria-hidden="true"></i> Cerrar nómina</button>
+            </form>
+        @else
+            <form method="POST" action="{{ route('nomina.nominas.reabrir', $liquidacion) }}" class="d-inline" data-sin-aviso
+                onsubmit="return confirm('¿Reabrir la nómina para modificarla?');">
+                @csrf
+                @method('PATCH')
+                <button type="submit" class="btn btn-sm btn-outline-warning"><i class="bi bi-unlock" aria-hidden="true"></i> Reabrir</button>
+            </form>
+        @endif
+    </div>
+
     <ul class="nav nav-tabs nm-tabs mb-3" role="tablist">
-        @foreach (['novedades' => ['pencil-square', 'Novedades'], 'nomina' => ['table', 'Nómina'], 'pago' => ['bank', 'Forma de pago'], 'contable' => ['journal-text', 'Contabilización'], 'desprendibles' => ['receipt', 'Desprendibles']] as $clave => [$icono, $nombre])
+        @foreach ($pestanas as $clave => [$icono, $nombre])
             <li class="nav-item" role="presentation">
                 <button class="nav-link {{ $loop->first ? 'active' : '' }}" id="pestana-{{ $clave }}" data-bs-toggle="tab" data-bs-target="#panel-{{ $clave }}"
                     type="button" role="tab" aria-controls="panel-{{ $clave }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}">
@@ -250,7 +256,7 @@
                 <p class="small text-muted mb-2">
                     <strong>DÍAS</strong>: días a liquidar sobre base 30 (sin contar las vacaciones disfrutadas). Las horas nocturnas y festivas vienen de la
                     planilla de turnos{{ $planilla ? ' de '.$planilla->nombreDelMes().' ('.($planilla->estaCerrada() ? 'cerrada' : 'en borrador').')' : '' }}.
-                    Cesantías, intereses y prima se digitan solo el mes en que se pagan.
+                    Cesantías, intereses y prima se pagan en una nómina adicional de liquidación de prestaciones sociales del mes (se crea desde Nómina del mes o desde Prima semestral).
                 </p>
                 <label for="observaciones" class="form-label small fw-semibold">Observaciones de la nómina</label>
                 <textarea id="observaciones" name="observaciones" class="form-control" rows="2" @disabled(! $editable)>{{ old('observaciones', $liquidacion->observaciones) }}</textarea>
@@ -290,6 +296,16 @@
                     </tbody>
                 </table>
             </div>
+            <table class="table table-bordered table-sm nm-tabla" style="max-width: 36rem;" id="formas-pago-nomina">
+                <thead class="table-primary"><tr><th colspan="3">FORMAS DE PAGO</th></tr><tr><th>BANCO / EFECTIVO</th><th class="num">EMPLEADOS</th><th class="num">VALOR</th></tr></thead>
+                <tbody>
+                    @foreach ($formaPago['medios'] as $medio)
+                        <tr><td>{{ $medio['medio'] }}</td><td class="num">{{ $medio['empleados'] }}</td><td class="num">{{ $dinero($medio['total']) }}</td></tr>
+                    @endforeach
+                </tbody>
+                <tfoot><tr class="fila-total"><td colspan="2">TOTAL NETO A PAGAR</td><td class="num">{{ $dinero($formaPago['total']) }}</td></tr></tfoot>
+            </table>
+            <p class="small text-muted">Las formas de pago de cada empleado son para el enlace con el banco (PCE) y el abono al empleado; en el comprobante contable van en total por bancos y efectivo.</p>
         </div>
 
         {{-- FORMA DE PAGO --}}
@@ -350,52 +366,60 @@
             </div>
         </div>
 
-        {{-- CONTABILIZACIÓN --}}
-        <div class="tab-pane fade" id="panel-contable" role="tabpanel" aria-labelledby="pestana-contable">
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <span>
-                    @if (round($contabilizacion['debito'] - $contabilizacion['credito'], 2) == 0.0)
-                        <span class="badge text-bg-success"><i class="bi bi-check-circle" aria-hidden="true"></i> Comprobante cuadrado</span>
-                    @else
-                        <span class="badge text-bg-danger">Descuadre de {{ $dinero($contabilizacion['debito'] - $contabilizacion['credito']) }}</span>
-                    @endif
-                </span>
-                <a href="{{ route('informes.cuentas-contables.index', ['pestana' => 'nomina']) }}" class="btn btn-sm btn-outline-primary nm-acciones"><i class="bi bi-gear" aria-hidden="true"></i> Cuentas contables</a>
-            </div>
-            <div class="table-responsive">
-                <table class="table table-bordered table-sm nm-tabla">
-                    <thead class="table-primary">
-                        <tr><th>No. CUENTA</th><th>CONCEPTO</th><th>TERCERO</th><th>IDENTIFICACIÓN</th><th class="num">DÉBITO</th><th class="num">CRÉDITO</th></tr>
-                    </thead>
+        @if ($parafiscales)
+            {{-- PARAFISCALES A PAGAR: por beneficiario, subtotal, más EPS, total aportes. --}}
+            <div class="tab-pane fade" id="panel-parafiscales" role="tabpanel" aria-labelledby="pestana-parafiscales">
+                <table class="table table-bordered table-sm nm-tabla" style="max-width: 44rem;" id="parafiscales-a-pagar">
+                    <thead class="table-primary"><tr><th colspan="3">INFORME DE PARAFISCALES A PAGAR · {{ $liquidacion->nombreDelMes() }}</th></tr><tr><th>APORTE</th><th>BENEFICIARIO</th><th class="num">VALOR</th></tr></thead>
                     <tbody>
-                        @forelse ($contabilizacion['lineas'] as $linea)
-                            <tr>
-                                <td>{!! $linea['cuenta'] ? e($linea['cuenta']) : '<span class="text-danger small">Sin cuenta</span>' !!}</td>
-                                <td>{{ $linea['concepto'] }}</td>
-                                <td>{{ $linea['tercero'] }}</td>
-                                <td>{{ $linea['identificacion'] }}</td>
-                                <td class="num">{{ $valorOVacio($linea['debito']) }}</td>
-                                <td class="num">{{ $valorOVacio($linea['credito']) }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="6" class="text-center text-muted">Sin movimientos.</td></tr>
-                        @endforelse
+                        @foreach ($parafiscales['beneficiarios'] as $fila)
+                            <tr><td>{{ $fila['tipo'] }}</td><td>{{ $fila['entidad'] }}</td><td class="num">{{ $dinero($fila['valor']) }}</td></tr>
+                        @endforeach
+                        <tr class="fila-subtotal"><td colspan="2">SUBTOTAL (ARL, CAJA Y PENSIONES)</td><td class="num">{{ $dinero($parafiscales['subtotal']) }}</td></tr>
+                        @foreach ($parafiscales['eps'] as $fila)
+                            <tr><td>{{ $fila['tipo'] }}</td><td>{{ $fila['entidad'] }}</td><td class="num">{{ $dinero($fila['valor']) }}</td></tr>
+                        @endforeach
+                        <tr class="fila-subtotal"><td colspan="2">MÁS EPS</td><td class="num">{{ $dinero($parafiscales['total_eps']) }}</td></tr>
                     </tbody>
-                    <tfoot>
-                        <tr class="fila-total"><td colspan="4">SUMAS IGUALES</td><td class="num">{{ $dinero($contabilizacion['debito']) }}</td><td class="num">{{ $dinero($contabilizacion['credito']) }}</td></tr>
-                    </tfoot>
+                    <tfoot><tr class="fila-total"><td colspan="2">TOTAL APORTES</td><td class="num">{{ $dinero($parafiscales['total']) }}</td></tr></tfoot>
                 </table>
+                <p class="small text-muted">Valores del comprobante de aportes parafiscales (pestaña Comprobantes contables), con los ajustes a la PILA si los tiene. La entidad de cada empleado sale de su ficha (EPS, fondo de pensiones, ARL).</p>
             </div>
+        @endif
+
+        {{-- COMPROBANTES CONTABLES --}}
+        <div class="tab-pane fade" id="panel-contable" role="tabpanel" aria-labelledby="pestana-contable">
+            @foreach ($comprobantes as $comprobante)
+                @include('nomina.partials.comprobante', ['comprobante' => $comprobante])
+            @endforeach
         </div>
 
         {{-- DESPRENDIBLES --}}
         <div class="tab-pane fade" id="panel-desprendibles" role="tabpanel" aria-labelledby="pestana-desprendibles">
-            <div class="d-flex flex-wrap gap-2 mb-3">
-                <a href="{{ route('nomina.nominas.desprendibles', $liquidacion) }}" class="btn btn-primary" target="_blank"><i class="bi bi-printer" aria-hidden="true"></i> Imprimir todos</a>
-                <a href="{{ route('nomina.nominas.desprendibles.pdf', $liquidacion) }}" class="btn btn-outline-primary"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> PDF de todos</a>
-            </div>
+            <form method="GET" action="{{ route('nomina.nominas.desprendibles', $liquidacion) }}" target="_blank" class="row g-2 align-items-end mb-3" id="imprimir-desprendibles">
+                <div class="col-sm-6 col-lg-4">
+                    <label for="desprendible-fila" class="form-label small mb-1">Desprendibles de</label>
+                    <select name="fila" id="desprendible-fila" class="form-select form-select-sm">
+                        <option value="">Todos los empleados</option>
+                        @foreach ($filas as $fila)
+                            <option value="{{ $fila->id }}">{{ $fila->empleado->nombre_completo }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-sm-6 col-lg-3">
+                    <label for="desprendible-por-pagina" class="form-label small mb-1">Tamaño</label>
+                    <select name="por_pagina" id="desprendible-por-pagina" class="form-select form-select-sm">
+                        <option value="2">2 por página (media hoja)</option>
+                        <option value="1">1 por página</option>
+                    </select>
+                </div>
+                <div class="col-auto">
+                    <button type="submit" class="btn btn-sm btn-primary"><i class="bi bi-printer" aria-hidden="true"></i> Imprimir</button>
+                    <button type="submit" class="btn btn-sm btn-outline-primary" formaction="{{ route('nomina.nominas.desprendibles.pdf', $liquidacion) }}" formtarget="_self"><i class="bi bi-file-earmark-pdf" aria-hidden="true"></i> PDF</button>
+                </div>
+            </form>
             @if (! $liquidacion->estaAprobada())
-                <p class="small text-warning-emphasis"><i class="bi bi-info-circle" aria-hidden="true"></i> La nómina está en borrador: los desprendibles salen marcados como BORRADOR hasta aprobarla.</p>
+                <p class="small text-warning-emphasis"><i class="bi bi-info-circle" aria-hidden="true"></i> La nómina está en borrador: los desprendibles salen marcados como BORRADOR hasta cerrarla.</p>
             @endif
             <div class="row g-2">
                 @foreach ($filas as $fila)

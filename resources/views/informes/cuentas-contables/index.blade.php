@@ -310,24 +310,30 @@
                                 <tr><th class="cc-col-cuenta">No. DE CUENTA</th><th>CONCEPTO</th><th>NATURALEZA</th><th>TERCERO</th></tr>
                             </thead>
                             <tbody>
-                                @foreach ($datos['nomina'] as $cuenta)
+                                @foreach ($datos['nomina']->groupBy(fn ($cuenta) => $cuenta->grupo ?: 'nomina')->sortBy(fn ($cuentas, $grupo) => array_search($grupo, array_keys(CuentaContableNomina::GRUPOS), true)) as $grupo => $cuentasDelGrupo)
+                                    <tr class="table-light"><th colspan="4" class="small text-uppercase">{{ CuentaContableNomina::GRUPOS[$grupo] ?? $grupo }}</th></tr>
+                                    @foreach ($cuentasDelGrupo as $cuenta)
                                     <tr @class(['cc-sin-cuenta' => trim((string) $cuenta->cuenta) === ''])>
                                         <td><input type="text" name="cuentas[{{ $cuenta->id }}]" class="form-control form-control-sm" inputmode="numeric"
                                                 value="{{ $cuenta->cuenta }}" maxlength="20" aria-label="No. de cuenta de {{ $cuenta->nombre }}"></td>
-                                        <td>{{ $cuenta->nombre }} {!! $candado !!}</td>
+                                        <td><div class="d-flex align-items-center gap-1">
+                                            <input type="text" name="nombres[{{ $cuenta->id }}]" class="form-control form-control-sm" value="{{ $cuenta->nombre }}"
+                                                maxlength="120" required aria-label="Concepto de la cuenta {{ $cuenta->cuenta }}"> {!! $candado !!}
+                                        </div></td>
                                         <td class="text-center">
                                             <span class="badge {{ $cuenta->naturaleza === CuentaContableNomina::NATURALEZA_DEBITO ? 'text-bg-primary' : 'text-bg-secondary' }}">
                                                 {{ $cuenta->naturaleza === CuentaContableNomina::NATURALEZA_DEBITO ? 'Débito' : 'Crédito' }}
                                             </span>
                                         </td>
-                                        <td class="small text-muted">Cada empleado</td>
+                                        <td class="small text-muted">{{ in_array($grupo, ['provisiones'], true) ? 'General' : ($grupo === 'parafiscales' ? 'Cada entidad' : 'Cada empleado') }}</td>
                                     </tr>
+                                    @endforeach
                                 @endforeach
                             </tbody>
                         </table>
                     </div>
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
-                        <span class="small text-muted">{!! $candado !!} Conceptos fijos de la nómina: se cambia su cuenta, no se eliminan.</span>
+                        <span class="small text-muted">{!! $candado !!} Conceptos fijos de los comprobantes de nómina: se cambia su cuenta y su nombre, no se eliminan.</span>
                         <span class="d-flex gap-2">
                             <a href="{{ route('nomina.nominas.index') }}" class="btn btn-outline-secondary"><i class="bi bi-cash-coin" aria-hidden="true"></i> Ver nóminas</a>
                             <button type="submit" class="btn btn-primary"><i class="bi bi-save" aria-hidden="true"></i> Guardar cuentas</button>

@@ -39,6 +39,7 @@ use App\Http\Controllers\LecturaElectronicaController;
 use App\Http\Controllers\LubricantController;
 use App\Http\Controllers\Nomina\AcumuladoNominaController;
 use App\Http\Controllers\Nomina\CertificacionLaboralController;
+use App\Http\Controllers\Nomina\ComprobanteNominaController;
 use App\Http\Controllers\Nomina\CuentaContableNominaController;
 use App\Http\Controllers\Nomina\DashboardController as NominaDashboardController;
 use App\Http\Controllers\Nomina\DotacionController;
@@ -56,6 +57,7 @@ use App\Http\Controllers\TurnoController;
 use App\Http\Controllers\UserController;
 use App\Models\ComprobanteCuentaAdicional;
 use App\Models\User;
+use App\Services\Nomina\ComprobantesNominaService;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/dashboard')->name('home');
@@ -429,6 +431,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::get('nominas/{nomina}/desprendibles', [LiquidacionNominaController::class, 'desprendibles'])->name('nominas.desprendibles');
             Route::get('nominas/{nomina}/desprendibles/pdf', [LiquidacionNominaController::class, 'desprendiblesPdf'])->name('nominas.desprendibles.pdf');
             Route::resource('nominas', LiquidacionNominaController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
+
+            // Comprobantes contables de nómina: banco con que se paga y cifras ajustadas a la PILA.
+            Route::post('comprobantes/{tipo}/{origen}', [ComprobanteNominaController::class, 'guardar'])
+                ->whereIn('tipo', array_keys(ComprobantesNominaService::TIPOS))->whereNumber('origen')->name('comprobantes.guardar');
+            Route::delete('comprobantes/{tipo}/{origen}', [ComprobanteNominaController::class, 'restablecer'])
+                ->whereIn('tipo', array_keys(ComprobantesNominaService::TIPOS))->whereNumber('origen')->name('comprobantes.restablecer');
 
             Route::redirect('cuentas-contables', '/informes/cuentas-contables?pestana=nomina')->name('cuentas-contables.index');
             Route::put('cuentas-contables', [CuentaContableNominaController::class, 'update'])->name('cuentas-contables.update');

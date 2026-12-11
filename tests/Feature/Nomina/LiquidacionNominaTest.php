@@ -42,7 +42,7 @@ test('liquida la nomina con las formulas de la hoja NOMINA (enero 2025 de la pla
             'auxilio_transporte' => 0.0, 'total_devengado' => 1868180.0, 'salud' => 74727.0, 'pension' => 74727.0,
             'total_deducciones' => 649454.0, 'neto_pagar' => 1218726.0, 'aporte_pension' => 298909.0, 'aporte_salud' => 74727.0,
             'aporte_riesgos' => 45509.0, 'aporte_caja' => 74727.0, 'provision_cesantias' => 155619.0, 'provision_intereses' => 1556.0,
-            'provision_vacaciones' => 77903.0, 'provision_prima' => 155619.0, 'costo_total' => 2752749.0,
+            'provision_vacaciones' => 77903.0, 'provision_prima' => 155619.0, 'costo_total' => 2678022.0,
         ]);
 
     $this->actingAs($this->admin)->get(route('nomina.nominas.show', $liquidacion))
@@ -110,18 +110,20 @@ test('forma de pago y contabilizacion cuadran; aprobada queda fija y emite despr
 
     $pantalla = $this->actingAs($this->admin)->get(route('nomina.nominas.show', $liquidacion))->assertOk();
     $formaPago = $pantalla->viewData('formaPago');
-    $contable = $pantalla->viewData('contabilizacion');
+    $contable = $pantalla->viewData('comprobantes')['nomina'];
 
     expect(collect($formaPago['medios'])->pluck('medio')->all())->toBe(['Davivienda', 'Efectivo'])
         ->and($formaPago['diferencia'])->toBe(0.0)
         ->and($contable['debito'])->toBe($contable['credito'])
         ->and($contable['debito'])->toBe((float) $liquidacion->empleados()->sum('total_devengado'))
-        ->and(collect($contable['lineas'])->firstWhere('concepto', 'ANTICIPOS Y FALTANTES'))->toMatchArray(['cuenta' => '11050501', 'credito' => 38000.0])
-        ->and(collect($contable['lineas'])->firstWhere('concepto', 'NETO A PAGAR - DAVIVIENDA')['cuenta'])->toBe('11100501');
+        ->and(collect($contable['lineas'])->firstWhere('clave', 'anticipos_faltantes|'.$rosa->empleado_id))->toMatchArray(['cuenta' => '11050501', 'credito' => 38000.0])
+        // El neto pagado va en total por forma de pago: efectivo (caja) y bancos.
+        ->and(collect($contable['lineas'])->firstWhere('clave', 'neto_efectivo'))->toMatchArray(['cuenta' => '11050501', 'credito' => (float) $liquidacion->empleados()->where('medio_pago', 'Efectivo')->sum('neto_pagar')])
+        ->and(collect($contable['lineas'])->firstWhere('clave', 'neto_bancos'))->toMatchArray(['cuenta' => '11100501', 'credito' => (float) $rosa->fresh()->neto_pagar]);
 
     // Desprendibles en borrador salen marcados.
     $this->actingAs($this->admin)->get(route('nomina.nominas.desprendibles', $liquidacion))
-        ->assertOk()->assertSee('DESPRENDIBLE DE NÓMINA DEL MES DE NOVIEMBRE 2026')->assertSee('BORRADOR');
+        ->assertOk()->assertSee('DESPRENDIBLE DE NÓMINA DEL MES DE NOVIEMBRE 2026')->assertSee('BORRADOR')->assertSee('<body class="media-hoja">', false);
 
     $this->actingAs($this->admin)->patch(route('nomina.nominas.aprobar', $liquidacion))->assertSessionHas('success');
     expect($liquidacion->fresh())->estado->toBe('aprobada')->aprobada_por->toBe('GERMAN ADMIN');
@@ -134,6 +136,8 @@ test('forma de pago y contabilizacion cuadran; aprobada queda fija y emite despr
 
     $this->actingAs($this->admin)->get(route('nomina.nominas.desprendibles', [$liquidacion, 'fila' => $rosa->id]))
         ->assertOk()->assertDontSee('BORRADOR')->assertSee('He revisado y estoy de acuerdo');
+    $this->actingAs($this->admin)->get(route('nomina.nominas.desprendibles', [$liquidacion, 'por_pagina' => 1]))
+        ->assertOk()->assertDontSee('<body class="media-hoja">', false);
     $this->actingAs($this->admin)->get(route('nomina.nominas.desprendibles.pdf', $liquidacion))->assertOk()
         ->assertDownload('desprendibles-nomina-2026-11.pdf');
 
@@ -145,9 +149,13 @@ test('la nomina del mes es solo para los roles de nomina y las cuentas contables
     $islero = User::factory()->create(['role' => User::ROLE_ISLERO]);
     $this->actingAs($islero)->get(route('nomina.nominas.index'))->assertForbidden();
 
-    $this->actingAs($this->admin)->get(route('nomina.nominas.index'))->assertOk()->assertSee('Crear nómina del mes');
+    $this->actingAs($this->admin)->get(route('nomina.nominas.index'))->assertOk()->assertSee('Crear nómina');
     $bancos = CuentaContableNomina::query()->where('concepto', 'bancos')->sole();
     $this->actingAs($this->admin)->put(route('nomina.cuentas-contables.update'), ['cuentas' => [$bancos->id => '11100505']])->assertSessionHasNoErrors();
     expect($bancos->fresh()->cuenta)->toBe('11100505');
+    $this->actingAs($this->admin)->put(route('nomina.cuentas-contables.update'), ['cuentas' => [$bancos->id => '11100505'], 'nombres' => [$bancos->id => 'NETO PAGADO BANCOS']])->assertSessionHasNoErrors();
+    expect($bancos->fresh()->nombre)->toBe('NETO PAGADO BANCOS');
+    $this->actingAs($this->admin)->get(route('informes.cuentas-contables.index', ['pestana' => 'nomina']))->assertOk()
+        ->assertSee('Aportes parafiscales')->assertSee('510568');
     $this->actingAs($this->admin)->put(route('nomina.cuentas-contables.update'), ['cuentas' => [$bancos->id => '11-AB']])->assertSessionHasErrors('cuentas.'.$bancos->id);
 });

@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Nomina;
 use App\Http\Controllers\Controller;
 use App\Models\Nomina\LiquidacionNomina;
 use App\Models\Nomina\LiquidacionNominaEmpleado;
+use App\Models\Nomina\PlanillaTurno;
+use App\Services\Nomina\ComprobantesNominaService;
 use App\Services\Nomina\NominaLiquidacionService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Contracts\View\View;
@@ -16,11 +18,12 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 /**
- * Nómina del mes: novedades, liquidación por empleado, forma de pago, contabilización y desprendibles.
+ * Nómina del mes y nóminas adicionales de liquidación de prestaciones sociales: novedades,
+ * liquidación por empleado, forma de pago, aportes parafiscales, comprobantes y desprendibles.
  */
 class LiquidacionNominaController extends Controller
 {
-    public function __construct(private NominaLiquidacionService $nomina) {}
+    public function __construct(private NominaLiquidacionService $nomina, private ComprobantesNominaService $comprobantes) {}
 
     public function index(): View
     {
@@ -30,10 +33,12 @@ class LiquidacionNominaController extends Controller
             ->withSum('empleados as costo_total', 'costo_total')
             ->orderByDesc('anio')
             ->orderByDesc('mes')
+            ->orderBy('id')
             ->get();
+        $ultimaMensual = $liquidaciones->first(fn (LiquidacionNomina $liquidacion): bool => $liquidacion->esMensual());
 
-        $siguiente = $liquidaciones->first()
-            ? $liquidaciones->first()->inicioDelMes()->addMonth()
+        $siguiente = $ultimaMensual
+            ? $ultimaMensual->inicioDelMes()->addMonth()
             : now()->startOfMonth();
 
         return view('nomina.liquidaciones.index', compact('liquidaciones', 'siguiente'));
@@ -43,19 +48,23 @@ class LiquidacionNominaController extends Controller
     {
         $validated = $request->validate([
             'anio' => ['required', 'integer', 'min:2020', 'max:2100'],
+            'tipo' => ['nullable', Rule::in(array_keys(LiquidacionNomina::TIPOS))],
             'mes' => [
                 'required', 'integer', 'min:1', 'max:12',
-                Rule::unique('nomina_liquidaciones', 'mes')->where('anio', $request->integer('anio')),
+                // Una sola nómina mensual por mes; las de prestaciones son adicionales.
+                ...($request->input('tipo', LiquidacionNomina::TIPO_MENSUAL) === LiquidacionNomina::TIPO_MENSUAL
+                    ? [Rule::unique('nomina_liquidaciones', 'mes')->where('anio', $request->integer('anio'))->where('tipo', LiquidacionNomina::TIPO_MENSUAL)]
+                    : []),
             ],
         ], [
             'mes.unique' => 'Ya existe la nómina de ese mes.',
         ]);
 
-        $liquidacion = $this->nomina->crear((int) $validated['anio'], (int) $validated['mes']);
+        $liquidacion = $this->nomina->crear((int) $validated['anio'], (int) $validated['mes'], $validated['tipo'] ?? LiquidacionNomina::TIPO_MENSUAL);
 
         return redirect()
             ->route('nomina.nominas.show', $liquidacion)
-            ->with('success', 'Nómina de '.$liquidacion->nombreDelMes().' creada con '.$liquidacion->empleados()->count().' empleado(s). Revise las novedades y guarde.');
+            ->with('success', Str::ucfirst(mb_strtolower($liquidacion->titulo())).' creada con '.$liquidacion->empleados()->count().' empleado(s). Revise las novedades y guarde.');
     }
 
     public function show(LiquidacionNomina $nomina): View
@@ -67,7 +76,8 @@ class LiquidacionNominaController extends Controller
             'liquidacion' => $nomina,
             'totales' => $this->nomina->totales($nomina),
             'formaPago' => $this->nomina->formaPago($nomina),
-            'contabilizacion' => $this->nomina->contabilizacion($nomina),
+            'comprobantes' => collect($this->comprobantes->tiposDeNomina($nomina))->mapWithKeys(fn (string $tipo): array => [$tipo => $this->comprobantes->generar($tipo, $nomina)])->all(),
+            'parafiscales' => $nomina->esMensual() ? $this->comprobantes->parafiscalesAPagar($nomina) : null,
             'alertas' => $this->nomina->alertas($nomina),
             'mediosPago' => $this->nomina->mediosPago(),
             'planilla' => $nomina->planillaTurnos(),
@@ -80,7 +90,7 @@ class LiquidacionNominaController extends Controller
     public function update(Request $request, LiquidacionNomina $nomina): RedirectResponse
     {
         if ($nomina->estaAprobada()) {
-            return back()->with('error', 'La nómina está aprobada: reábrala para modificarla.');
+            return back()->with('error', 'La nómina está cerrada: reábrala para modificarla.');
         }
 
         $validated = $request->validate([
@@ -116,7 +126,7 @@ class LiquidacionNominaController extends Controller
     public function recargos(LiquidacionNomina $nomina): RedirectResponse
     {
         if ($nomina->estaAprobada()) {
-            return back()->with('error', 'La nómina está aprobada: reábrala para modificarla.');
+            return back()->with('error', 'La nómina está cerrada: reábrala para modificarla.');
         }
 
         return $this->nomina->traerRecargos($nomina)
@@ -127,7 +137,7 @@ class LiquidacionNominaController extends Controller
     public function sincronizar(LiquidacionNomina $nomina): RedirectResponse
     {
         if ($nomina->estaAprobada()) {
-            return back()->with('error', 'La nómina está aprobada: reábrala para modificarla.');
+            return back()->with('error', 'La nómina está cerrada: reábrala para modificarla.');
         }
 
         $agregados = $this->nomina->sincronizarEmpleados($nomina);
@@ -140,7 +150,7 @@ class LiquidacionNominaController extends Controller
         abort_unless($fila->liquidacion_id === $nomina->id, 404);
 
         if ($nomina->estaAprobada()) {
-            return back()->with('error', 'La nómina está aprobada: reábrala para modificarla.');
+            return back()->with('error', 'La nómina está cerrada: reábrala para modificarla.');
         }
 
         $nombre = $fila->empleado->nombreParaNomina();
@@ -162,26 +172,28 @@ class LiquidacionNominaController extends Controller
             return back()->with('error', 'Revise los avisos: hay empleados con neto negativo o sin medio de pago.');
         }
 
+        // Cerrar la nómina: queda fija y cierra la planilla de turnos del mes (sus recargos ya se pagaron).
         $nomina->update([
             'estado' => LiquidacionNomina::ESTADO_APROBADA,
             'aprobada_por' => $request->user()->name,
             'aprobada_at' => now(),
         ]);
+        $nomina->planillaTurnos()?->update(['estado' => PlanillaTurno::ESTADO_CERRADA]);
 
-        return back()->with('success', 'Nómina de '.$nomina->nombreDelMes().' aprobada. Neto a pagar $'.number_format($formaPago['neto'], 0, ',', '.').'.');
+        return back()->with('success', Str::ucfirst(mb_strtolower($nomina->titulo())).' cerrada. Neto a pagar $'.number_format($formaPago['neto'], 0, ',', '.').'.');
     }
 
     public function reabrir(LiquidacionNomina $nomina): RedirectResponse
     {
         $nomina->update(['estado' => LiquidacionNomina::ESTADO_BORRADOR, 'aprobada_por' => null, 'aprobada_at' => null]);
 
-        return back()->with('success', 'Nómina de '.$nomina->nombreDelMes().' devuelta a borrador.');
+        return back()->with('success', Str::ucfirst(mb_strtolower($nomina->titulo())).' reabierta para modificarla.');
     }
 
     public function destroy(LiquidacionNomina $nomina): RedirectResponse
     {
         if ($nomina->estaAprobada()) {
-            return back()->with('error', 'Una nómina aprobada no se elimina: reábrala primero.');
+            return back()->with('error', 'Una nómina cerrada no se elimina: reábrala primero.');
         }
 
         $nombre = $nomina->nombreDelMes();
@@ -191,7 +203,8 @@ class LiquidacionNominaController extends Controller
     }
 
     /**
-     * Desprendibles para imprimir: todos o el de un empleado (?fila=).
+     * Desprendibles para imprimir: todos o el de un empleado (?fila=), dos por hoja (media hoja,
+     * ?por_pagina=2, por defecto) o uno por hoja (?por_pagina=1).
      */
     public function desprendibles(Request $request, LiquidacionNomina $nomina): View
     {
@@ -211,7 +224,7 @@ class LiquidacionNominaController extends Controller
     }
 
     /**
-     * @return array{liquidacion: LiquidacionNomina, filas: Collection<int, LiquidacionNominaEmpleado>}
+     * @return array{liquidacion: LiquidacionNomina, filas: Collection<int, LiquidacionNominaEmpleado>, porPagina: int}
      */
     private function datosDesprendibles(Request $request, LiquidacionNomina $nomina): array
     {
@@ -223,6 +236,6 @@ class LiquidacionNominaController extends Controller
 
         abort_if($filas->isEmpty(), 404);
 
-        return ['liquidacion' => $nomina->load('parametros'), 'filas' => $filas];
+        return ['liquidacion' => $nomina->load('parametros'), 'filas' => $filas, 'porPagina' => $request->integer('por_pagina') === 1 ? 1 : 2];
     }
 }

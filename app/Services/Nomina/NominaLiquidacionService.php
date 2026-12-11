@@ -2,7 +2,6 @@
 
 namespace App\Services\Nomina;
 
-use App\Models\Nomina\CuentaContableNomina;
 use App\Models\Nomina\Empleado;
 use App\Models\Nomina\LiquidacionNomina;
 use App\Models\Nomina\LiquidacionNominaEmpleado;
@@ -15,17 +14,19 @@ use Illuminate\Validation\ValidationException;
 /**
  * Nómina del mes según la hoja NOMINA de la plantilla "NOMINA PARA PROGRAMACION":
  * devengados (básico, vacaciones, recargos, auxilio de transporte, cesantías, intereses y
- * prima), deducciones (salud, pensión, anticipos y faltantes), aportes del empleador,
- * provisiones de prestaciones sociales, forma de pago y contabilización.
+ * prima), deducciones (salud, pensión, anticipos y faltantes), aportes parafiscales,
+ * provisiones de prestaciones sociales y forma de pago. Los comprobantes contables están en
+ * ComprobantesNominaService.
  */
 class NominaLiquidacionService
 {
     public function __construct(private PlanillaTurnosService $planillas) {}
 
     /**
-     * Crea la nómina del mes con los empleados vinculados y los recargos de la planilla de turnos.
+     * Crea la nómina del mes (con los recargos de la planilla de turnos) o una nómina adicional de
+     * liquidación de prestaciones sociales, con los empleados vinculados en el mes.
      */
-    public function crear(int $anio, int $mes): LiquidacionNomina
+    public function crear(int $anio, int $mes, string $tipo = LiquidacionNomina::TIPO_MENSUAL): LiquidacionNomina
     {
         $finDelMes = CarbonImmutable::create($anio, $mes, 1)->endOfMonth();
         $parametros = ParametroLiquidacion::vigenteEn($finDelMes);
@@ -36,10 +37,11 @@ class NominaLiquidacionService
             ]);
         }
 
-        return DB::transaction(function () use ($anio, $mes, $parametros): LiquidacionNomina {
+        return DB::transaction(function () use ($anio, $mes, $parametros, $tipo): LiquidacionNomina {
             $liquidacion = LiquidacionNomina::create([
                 'anio' => $anio,
                 'mes' => $mes,
+                'tipo' => $tipo,
                 'parametro_liquidacion_id' => $parametros->id,
                 'estado' => LiquidacionNomina::ESTADO_BORRADOR,
             ]);
@@ -70,10 +72,11 @@ class NominaLiquidacionService
                 'salario_basico' => (float) $empleado->salario_basico,
                 'recibe_auxilio_transporte' => $empleado->recibe_auxilio_transporte,
                 'aplica_recargos' => $empleado->aplica_recargos,
-                'dias_trabajados' => $this->diasSugeridos($empleado, $liquidacion),
+                // La nómina de prestaciones solo paga prima, cesantías e intereses: sin días de sueldo.
+                'dias_trabajados' => $liquidacion->esMensual() ? $this->diasSugeridos($empleado, $liquidacion) : 0,
                 'medio_pago' => $this->medioPagoDe($empleado),
             ]);
-            $fila->fill($this->calcular($fila, $liquidacion->parametros))->save();
+            $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esMensual()))->save();
         }
 
         return $nuevos->count();
@@ -119,7 +122,7 @@ class NominaLiquidacionService
                 'horas_nocturnas' => $fila->aplica_recargos && $horas ? round($horas['horas_nocturnas'], 2) : 0,
                 'horas_festivas' => $fila->aplica_recargos && $horas ? round($horas['horas_festivas'], 2) : 0,
             ]);
-            $fila->fill($this->calcular($fila, $liquidacion->parametros))->save();
+            $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esMensual()))->save();
         }
 
         return true;
@@ -137,7 +140,7 @@ class NominaLiquidacionService
                 if (isset($novedades[$fila->id])) {
                     $fila->fill(array_intersect_key($novedades[$fila->id], array_flip(LiquidacionNominaEmpleado::NOVEDADES)));
                 }
-                $fila->fill($this->calcular($fila, $liquidacion->parametros))->save();
+                $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esMensual()))->save();
             }
         });
     }
@@ -148,11 +151,12 @@ class NominaLiquidacionService
     }
 
     /**
-     * Fórmulas de la hoja NOMINA y del desprendible. Todo se redondea a pesos.
+     * Fórmulas de la hoja NOMINA y del desprendible. Todo se redondea a pesos. En la nómina de
+     * prestaciones no hay provisiones (lo que se paga ya estaba provisionado).
      *
      * @return array<string, float>
      */
-    public function calcular(LiquidacionNominaEmpleado $fila, ParametroLiquidacion $parametros): array
+    public function calcular(LiquidacionNominaEmpleado $fila, ParametroLiquidacion $parametros, bool $mensual = true): array
     {
         $pesos = fn (float $valor): float => round($valor, 0);
         $salarioDia = $fila->salario_basico / 30;
@@ -175,13 +179,13 @@ class NominaLiquidacionService
             'aporte_riesgos' => $pesos($baseAportes * (float) $parametros->porcentaje_riesgos_laborales / 100),
             'aporte_caja' => $pesos($baseAportes * (float) $parametros->porcentaje_caja_compensacion / 100),
         ];
-        $provisionCesantias = $pesos($devengado * (float) $parametros->porcentaje_provision_cesantias / 100);
+        $provisionCesantias = $mensual ? $pesos($devengado * (float) $parametros->porcentaje_provision_cesantias / 100) : 0.0;
         $provisiones = [
             'provision_cesantias' => $provisionCesantias,
             // La plantilla calcula los intereses sobre la provisión de cesantías.
             'provision_intereses' => $pesos($provisionCesantias * (float) $parametros->porcentaje_provision_intereses_cesantias / 100),
-            'provision_vacaciones' => $pesos($devengado * (float) $parametros->porcentaje_provision_vacaciones / 100),
-            'provision_prima' => $pesos($devengado * (float) $parametros->porcentaje_provision_prima / 100),
+            'provision_vacaciones' => $mensual ? $pesos($devengado * (float) $parametros->porcentaje_provision_vacaciones / 100) : 0.0,
+            'provision_prima' => $mensual ? $pesos($devengado * (float) $parametros->porcentaje_provision_prima / 100) : 0.0,
         ];
 
         return [
@@ -198,7 +202,8 @@ class NominaLiquidacionService
             'neto_pagar' => $devengado - $deducciones,
             ...$aportes,
             ...$provisiones,
-            'costo_total' => $devengado + array_sum($aportes) + array_sum($provisiones),
+            // La salud no entra al costo total: la asume el empleado (se le descuenta en la nómina).
+            'costo_total' => $devengado + array_sum($aportes) - $aportes['aporte_salud'] + array_sum($provisiones),
         ];
     }
 
@@ -235,57 +240,7 @@ class NominaLiquidacionService
     }
 
     /**
-     * Comprobante contable de la nómina (hoja CONTABILIZACION): débitos por los devengados y
-     * créditos por salud y pensión, anticipos y faltantes y el neto a pagar (bancos).
-     *
-     * @return array{lineas: list<array{cuenta: ?string, concepto: string, tercero: string, identificacion: string, debito: float, credito: float}>, debito: float, credito: float}
-     */
-    public function contabilizacion(LiquidacionNomina $liquidacion): array
-    {
-        $cuentas = CuentaContableNomina::query()->get()->keyBy('concepto');
-        $lineas = [];
-
-        foreach ($liquidacion->empleados()->with('empleado')->get()->sortBy(fn (LiquidacionNominaEmpleado $fila): string => $fila->empleado->nombreParaNomina()) as $fila) {
-            $valores = [
-                'basico' => $fila->basico,
-                'vacaciones' => $fila->vacaciones,
-                'recargos' => $fila->totalRecargos(),
-                'auxilio_transporte' => $fila->auxilio_transporte,
-                'cesantias' => $fila->cesantias,
-                'intereses_cesantias' => $fila->intereses_cesantias,
-                'prima' => $fila->prima,
-                'salud_pension' => $fila->salud + $fila->pension,
-                'anticipos_faltantes' => $fila->anticipos + $fila->faltantes,
-                'bancos' => $fila->neto_pagar,
-            ];
-
-            foreach ($valores as $concepto => $valor) {
-                $cuenta = $cuentas->get($concepto);
-                if ($cuenta === null || round($valor, 2) == 0.0) {
-                    continue;
-                }
-
-                $esDebito = $cuenta->naturaleza === CuentaContableNomina::NATURALEZA_DEBITO;
-                $lineas[] = [
-                    'cuenta' => $cuenta->cuenta,
-                    'concepto' => $concepto === 'bancos' ? 'NETO A PAGAR - '.mb_strtoupper((string) $fila->medio_pago) : $cuenta->nombre,
-                    'tercero' => $fila->empleado->nombre_completo,
-                    'identificacion' => (string) $fila->empleado->numero_documento,
-                    'debito' => $esDebito ? $valor : 0.0,
-                    'credito' => $esDebito ? 0.0 : $valor,
-                ];
-            }
-        }
-
-        return [
-            'lineas' => $lineas,
-            'debito' => array_sum(array_column($lineas, 'debito')),
-            'credito' => array_sum(array_column($lineas, 'credito')),
-        ];
-    }
-
-    /**
-     * Avisos para revisar antes de aprobar.
+     * Avisos para revisar antes de cerrar la nómina.
      *
      * @return list<string>
      */
@@ -295,7 +250,7 @@ class NominaLiquidacionService
         $planilla = $liquidacion->planillaTurnos();
         $filas = $liquidacion->empleados()->with('empleado')->get();
 
-        if ($filas->contains('aplica_recargos', true)) {
+        if ($liquidacion->esMensual() && $filas->contains('aplica_recargos', true)) {
             if ($planilla === null) {
                 $alertas[] = 'No existe la planilla de turnos de '.$liquidacion->nombreDelMes().': los recargos van en cero salvo que los digite.';
             } elseif (! $planilla->estaCerrada()) {

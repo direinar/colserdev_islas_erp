@@ -1,0 +1,471 @@
+<?php
+
+namespace App\Services\Nomina;
+
+use App\Models\Banco;
+use App\Models\Nomina\ComprobanteNomina;
+use App\Models\Nomina\CuentaContableNomina;
+use App\Models\Nomina\LiquidacionContrato;
+use App\Models\Nomina\LiquidacionNomina;
+use App\Models\Nomina\LiquidacionNominaEmpleado;
+use Illuminate\Support\Collection;
+
+/**
+ * Comprobantes contables de la nómina (documento "Primera revisión al programa de nómina"):
+ * - nomina: la nómina del mes; el neto pagado va por forma de pago (bancos / efectivo) en total.
+ * - parafiscales: aportes a ARL, EPS, pensión y caja por entidad, contra el banco.
+ * - provision: provisión general de prestaciones sociales del mes.
+ * - prestaciones: pago de la nómina de liquidación de prestaciones sociales (prima) y reversa de la provisión.
+ * - consolidacion: consolidación de cesantías, intereses y vacaciones al 31 de diciembre.
+ * - liquidacion_contrato: liquidación del contrato y prestaciones sociales y reversa de la provisión.
+ *
+ * Las cuentas salen de nomina_cuentas_contables (Informes → Contables → Cuentas de los
+ * comprobantes, pestaña Nómina). Las cifras se pueden modificar para cuadrarlas con lo
+ * liquidado por el operador (PILA): se guardan en nomina_comprobantes. La línea del banco
+ * siempre cuadra el comprobante.
+ */
+class ComprobantesNominaService
+{
+    /**
+     * @var array<string, string>
+     */
+    public const TIPOS = [
+        'nomina' => 'COMPROBANTE CONTABLE DE LA NÓMINA',
+        'parafiscales' => 'COMPROBANTE CONTABLE DE APORTES PARAFISCALES',
+        'provision' => 'COMPROBANTE CONTABLE DE PROVISIÓN PARA PRESTACIONES SOCIALES',
+        'prestaciones' => 'COMPROBANTE CONTABLE DE PAGO DE PRIMA LEGAL Y PRESTACIONES SOCIALES',
+        'consolidacion' => 'COMPROBANTE CONTABLE DE CONSOLIDACIÓN DE PRESTACIONES SOCIALES',
+        'liquidacion_contrato' => 'COMPROBANTE CONTABLE DE LIQUIDACIÓN DE CONTRATO Y PRESTACIONES SOCIALES',
+    ];
+
+    /**
+     * Entidad de cada aporte en la ficha del empleado (la caja es una sola, la de la empresa).
+     *
+     * @var array<string, array{0: ?string, 1: string}>
+     */
+    public const APORTES = [
+        'aporte_riesgos' => ['arl', 'APORTE A RIESGOS PROFESIONALES'],
+        'aporte_salud' => ['eps', 'APORTE A EPS'],
+        'aporte_pension' => ['fondo_pension', 'APORTE A FONDO DE PENSIONES'],
+        'aporte_caja' => [null, 'APORTE A CAJAS DE COMPENSACIÓN'],
+    ];
+
+    private ?Collection $cuentas = null;
+
+    public function __construct(private PrestacionesSocialesService $prestaciones) {}
+
+    /**
+     * Comprobantes que tiene una nómina según su tipo.
+     *
+     * @return list<string>
+     */
+    public function tiposDeNomina(LiquidacionNomina $liquidacion): array
+    {
+        return $liquidacion->esMensual() ? ['nomina', 'parafiscales', 'provision'] : ['prestaciones'];
+    }
+
+    /**
+     * Comprobante con los ajustes guardados aplicados.
+     *
+     * @return array{tipo: string, titulo: string, origen: int, lineas: list<array<string, mixed>>, debito: float, credito: float, ajustado: bool, banco_id: ?int, bancos: Collection<int, Banco>}
+     */
+    public function generar(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen): array
+    {
+        $registro = $this->registro($tipo, $origen);
+        $banco = $registro?->banco;
+        $lineas = $this->calculadas($tipo, $origen, $banco);
+        $valores = $registro?->valores ?? [];
+
+        foreach ($lineas as &$linea) {
+            $linea['calculado'] = ['debito' => $linea['debito'], 'credito' => $linea['credito']];
+            $linea['ajustado'] = false;
+            if (! $linea['banco'] && isset($valores[$linea['clave']])) {
+                $linea['debito'] = (float) $valores[$linea['clave']]['debito'];
+                $linea['credito'] = (float) $valores[$linea['clave']]['credito'];
+                $linea['ajustado'] = $linea['debito'] != $linea['calculado']['debito'] || $linea['credito'] != $linea['calculado']['credito'];
+            }
+        }
+        unset($linea);
+
+        $lineas = $this->cuadrarConBanco($lineas);
+        $lineas = array_values(array_filter($lineas, fn (array $linea): bool => round($linea['debito'], 2) != 0.0 || round($linea['credito'], 2) != 0.0 || $linea['ajustado']));
+
+        return [
+            'tipo' => $tipo,
+            'titulo' => self::TIPOS[$tipo],
+            'origen' => $origen instanceof LiquidacionNomina || $origen instanceof LiquidacionContrato ? $origen->id : $origen,
+            'lineas' => $lineas,
+            'debito' => array_sum(array_column($lineas, 'debito')),
+            'credito' => array_sum(array_column($lineas, 'credito')),
+            'ajustado' => collect($lineas)->contains('ajustado', true),
+            'banco_id' => $registro?->banco_id,
+            'bancos' => Banco::query()->orderBy('name')->get(),
+        ];
+    }
+
+    /**
+     * Guarda el banco con que se paga y las cifras modificadas (solo las que difieren de lo calculado).
+     *
+     * @param  array<string, array{debito?: mixed, credito?: mixed}>  $valores
+     */
+    public function guardarAjustes(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen, ?int $bancoId, array $valores, ?int $usuarioId): void
+    {
+        $banco = $bancoId ? Banco::query()->find($bancoId) : null;
+        $ajustes = [];
+
+        foreach ($this->calculadas($tipo, $origen, $banco) as $linea) {
+            if ($linea['banco'] || ! isset($valores[$linea['clave']])) {
+                continue;
+            }
+            $debito = round((float) ($valores[$linea['clave']]['debito'] ?? 0));
+            $credito = round((float) ($valores[$linea['clave']]['credito'] ?? 0));
+            if ($debito != $linea['debito'] || $credito != $linea['credito']) {
+                $ajustes[$linea['clave']] = ['debito' => $debito, 'credito' => $credito];
+            }
+        }
+
+        ComprobanteNomina::query()->updateOrCreate(
+            ['tipo' => $tipo, 'referencia' => $this->referencia($tipo, $origen)],
+            ['banco_id' => $banco?->id, 'valores' => $ajustes ?: null, 'user_id' => $usuarioId],
+        );
+    }
+
+    /**
+     * Vuelve a las cifras calculadas (conserva el banco elegido).
+     */
+    public function restablecer(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen): void
+    {
+        $this->registro($tipo, $origen)?->update(['valores' => null]);
+    }
+
+    /**
+     * Informe de parafiscales a pagar: por beneficiario (ARL, cajas y fondos de pensiones), subtotal,
+     * más EPS, total aportes. Sale del comprobante de aportes parafiscales (con sus ajustes).
+     *
+     * @return array{beneficiarios: list<array{tipo: string, entidad: string, valor: float}>, subtotal: float, eps: list<array{tipo: string, entidad: string, valor: float}>, total_eps: float, total: float}
+     */
+    public function parafiscalesAPagar(LiquidacionNomina $liquidacion): array
+    {
+        $tipos = ['aporte_riesgos' => 'RIESGOS PROFESIONALES (ARL)', 'aporte_caja' => 'CAJA DE COMPENSACIÓN', 'aporte_pension' => 'FONDO DE PENSIONES', 'aporte_salud' => 'EPS'];
+        $filas = collect($this->generar('parafiscales', $liquidacion)['lineas'])
+            ->reject(fn (array $linea): bool => $linea['banco'])
+            ->map(fn (array $linea): array => [
+                'concepto' => explode('|', $linea['clave'])[0],
+                'tipo' => $tipos[explode('|', $linea['clave'])[0]] ?? '',
+                'entidad' => $linea['tercero'],
+                'valor' => $linea['debito'] - $linea['credito'],
+            ]);
+        $beneficiarios = $filas->where('concepto', '!=', 'aporte_salud')
+            ->sortBy(fn (array $fila): int => array_search($fila['concepto'], array_keys($tipos), true))
+            ->map(fn (array $fila): array => ['tipo' => $fila['tipo'], 'entidad' => $fila['entidad'], 'valor' => $fila['valor']])->values()->all();
+        $eps = $filas->where('concepto', 'aporte_salud')
+            ->map(fn (array $fila): array => ['tipo' => $fila['tipo'], 'entidad' => $fila['entidad'], 'valor' => $fila['valor']])->values()->all();
+        $subtotal = array_sum(array_column($beneficiarios, 'valor'));
+        $totalEps = array_sum(array_column($eps, 'valor'));
+
+        return ['beneficiarios' => $beneficiarios, 'subtotal' => $subtotal, 'eps' => $eps, 'total_eps' => $totalEps, 'total' => $subtotal + $totalEps];
+    }
+
+    /**
+     * Líneas calculadas del comprobante (sin ajustes).
+     *
+     * @return list<array{clave: string, cuenta: ?string, concepto: string, tercero: string, identificacion: string, debito: float, credito: float, banco: bool}>
+     */
+    public function calculadas(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen, ?Banco $banco = null): array
+    {
+        return match ($tipo) {
+            'nomina' => $this->nomina($origen, $banco),
+            'parafiscales' => $this->parafiscales($origen, $banco),
+            'provision' => $this->provision($origen),
+            'prestaciones' => $this->pagoPrestaciones($origen, $banco),
+            'consolidacion' => $this->consolidacion((int) $origen),
+            'liquidacion_contrato' => $this->liquidacionContrato($origen, $banco),
+        };
+    }
+
+    public function referencia(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen): string
+    {
+        return match (true) {
+            $origen instanceof LiquidacionNomina => 'nomina:'.$origen->id,
+            $origen instanceof LiquidacionContrato => 'contrato:'.$origen->id,
+            default => 'anio:'.$origen,
+        };
+    }
+
+    private function registro(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen): ?ComprobanteNomina
+    {
+        return ComprobanteNomina::query()->with('banco')->where('tipo', $tipo)->where('referencia', $this->referencia($tipo, $origen))->first();
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function nomina(LiquidacionNomina $liquidacion, ?Banco $banco): array
+    {
+        $sufijo = ' NÓMINA No. '.$liquidacion->id.' MES DE '.$liquidacion->nombreDelMes();
+        $lineas = [];
+
+        foreach ($this->filas($liquidacion) as $fila) {
+            foreach ([
+                'basico' => $fila->basico,
+                'vacaciones' => $fila->vacaciones,
+                'recargos' => $fila->totalRecargos(),
+                'auxilio_transporte' => $fila->auxilio_transporte,
+                'cesantias' => $fila->cesantias,
+                'intereses_cesantias' => $fila->intereses_cesantias,
+                'prima' => $fila->prima,
+                'salud_pension' => $fila->salud + $fila->pension,
+                'anticipos_faltantes' => $fila->anticipos + $fila->faltantes,
+            ] as $concepto => $valor) {
+                $lineas[] = $this->linea($concepto.'|'.$fila->empleado_id, $concepto, $this->nombre($concepto).$sufijo, $valor, $fila->empleado->nombre_completo, (string) $fila->empleado->numero_documento);
+            }
+        }
+
+        return [...$lineas, ...$this->pagos($liquidacion, $banco, 'NETO PAGADO'.$sufijo)];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function parafiscales(LiquidacionNomina $liquidacion, ?Banco $banco): array
+    {
+        $sufijo = ' NÓMINA No. '.$liquidacion->id.' MES DE '.$liquidacion->nombreDelMes();
+        $caja = mb_strtoupper((string) config('nomina.caja_compensacion'));
+        $lineas = [];
+
+        foreach (self::APORTES as $concepto => [$campoEntidad, $nombre]) {
+            $porEntidad = [];
+            foreach ($this->filas($liquidacion) as $fila) {
+                $entidad = $campoEntidad === null ? $caja : mb_strtoupper(trim((string) $fila->empleado->{$campoEntidad}));
+                $entidad = $entidad !== '' ? $entidad : 'SIN ENTIDAD';
+                $porEntidad[$entidad] = ($porEntidad[$entidad] ?? 0) + (float) $fila->{$concepto};
+            }
+            ksort($porEntidad);
+            foreach ($porEntidad as $entidad => $valor) {
+                $lineas[] = $this->linea($concepto.'|'.$entidad, $concepto, $nombre.$sufijo, $valor, $entidad);
+            }
+        }
+
+        $lineas[] = $this->lineaBanco('banco', 'NETO PAGADO APORTES'.$sufijo, $banco);
+
+        return $lineas;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function provision(LiquidacionNomina $liquidacion): array
+    {
+        $total = (float) $this->filas($liquidacion)->sum(fn (LiquidacionNominaEmpleado $fila): float => $fila->totalProvisiones());
+        $concepto = 'PROVISIÓN GENERAL PREST. SOC. NÓMINA No. '.$liquidacion->id.' DE '.$liquidacion->nombreDelMes();
+
+        return [
+            $this->linea('provision_gasto', 'provision_gasto', $concepto, $total, 'GENERAL'),
+            $this->linea('provision_pasivo', 'provision_pasivo', $concepto, $total, 'GENERAL'),
+        ];
+    }
+
+    /**
+     * Pago de la nómina de liquidación de prestaciones (prima, cesantías, intereses) y reversa de la provisión.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function pagoPrestaciones(LiquidacionNomina $liquidacion, ?Banco $banco): array
+    {
+        $sufijo = ' NÓMINA No. '.$liquidacion->id.' DE '.$liquidacion->nombreDelMes();
+        $lineas = [];
+        $totalPrestaciones = 0.0;
+
+        foreach ($this->filas($liquidacion) as $fila) {
+            foreach (['prima' => 'PAGO PRIMA LEGAL', 'cesantias' => 'PAGO CESANTÍAS', 'intereses_cesantias' => 'PAGO INTERESES S/CESANTÍAS'] as $concepto => $nombre) {
+                $lineas[] = $this->linea($concepto.'|'.$fila->empleado_id, $concepto, $nombre.$sufijo, (float) $fila->{$concepto}, $fila->empleado->nombre_completo, (string) $fila->empleado->numero_documento);
+                $totalPrestaciones += (float) $fila->{$concepto};
+            }
+            foreach (['salud_pension' => $fila->salud + $fila->pension, 'anticipos_faltantes' => $fila->anticipos + $fila->faltantes] as $concepto => $valor) {
+                $lineas[] = $this->linea($concepto.'|'.$fila->empleado_id, $concepto, $this->nombre($concepto).$sufijo, $valor, $fila->empleado->nombre_completo, (string) $fila->empleado->numero_documento);
+            }
+        }
+
+        return [
+            ...$lineas,
+            ...$this->pagos($liquidacion, $banco, 'NETO PAGADO'.$sufijo),
+            ...$this->reversaProvision('REVERSA PROVISIÓN PREST. SOC.'.$sufijo, $totalPrestaciones),
+        ];
+    }
+
+    /**
+     * Consolidación al 31 de diciembre: pasivo por empleado contra el gasto, y reversa de la provisión del año.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function consolidacion(int $anio): array
+    {
+        $fecha = ' A DIC 31 DE '.$anio;
+        $lineas = [];
+        $total = 0.0;
+        $conceptos = [
+            'cesantias' => ['consolidado_cesantias', 'cesantias', 'CONSOLIDACIÓN CESANTÍAS'],
+            'intereses' => ['consolidado_intereses', 'intereses_cesantias', 'CONSOLIDACIÓN INT. CESANTÍAS'],
+            'vacaciones' => ['consolidado_vacaciones', 'vacaciones', 'CONSOLIDACIÓN VACACIONES'],
+        ];
+
+        $filas = $this->prestaciones->consolidacion($anio);
+        foreach ($conceptos as $campo => [$pasivo, , $nombre]) {
+            foreach ($filas as $fila) {
+                $lineas[] = $this->linea($pasivo.'|'.$fila['empleado']->id, $pasivo, $nombre.$fecha, (float) $fila[$campo], $fila['empleado']->nombre_completo, (string) $fila['empleado']->numero_documento);
+            }
+        }
+        foreach ($conceptos as $campo => [, $gasto, $nombre]) {
+            foreach ($filas as $fila) {
+                $lineas[] = $this->linea($gasto.'|'.$fila['empleado']->id, $gasto, $nombre.$fecha, (float) $fila[$campo], $fila['empleado']->nombre_completo, (string) $fila['empleado']->numero_documento);
+                $total += (float) $fila[$campo];
+            }
+        }
+
+        return [...$lineas, ...$this->reversaProvision('REVERSA CONSOLIDAC. PRESTAC. SOC.'.$fecha, $total)];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function liquidacionContrato(LiquidacionContrato $liquidacion, ?Banco $banco): array
+    {
+        $empleado = $liquidacion->empleado;
+        $tercero = [$empleado->nombre_completo, (string) $empleado->numero_documento];
+        $lineas = [];
+
+        foreach ([
+            ['sueldo', 'basico', 'SUELDO PENDIENTE', $liquidacion->sueldo_pendiente],
+            ['recargos', 'recargos', 'RECARGOS NOCTURNOS Y FESTIVOS', $liquidacion->recargos_nocturnos + $liquidacion->recargos_festivos],
+            ['auxilio', 'auxilio_transporte', 'AUXILIO DE TRANSPORTE', $liquidacion->auxilio_transporte],
+            ['cesantias', 'cesantias', 'CESANTÍAS', $liquidacion->cesantias],
+            ['intereses', 'intereses_cesantias', 'INTERESES SOBRE CESANTÍAS', $liquidacion->intereses_cesantias],
+            ['prima', 'prima', 'PRIMA DE SERVICIOS', $liquidacion->prima],
+            ['vacaciones', 'vacaciones', 'VACACIONES PENDIENTES', $liquidacion->vacaciones],
+            ['salud', 'salud_pension', 'DEDUCCIÓN EPS', $liquidacion->salud],
+            ['pension', 'salud_pension', 'DEDUCCIÓN PENSIONES', $liquidacion->pension],
+        ] as [$clave, $concepto, $nombre, $valor]) {
+            $lineas[] = $this->linea($clave, $concepto, $nombre, (float) $valor, ...$tercero);
+        }
+        $lineas[] = $this->linea('otras_deducciones', 'anticipos_faltantes', 'OTRAS DEDUCCIONES (FALTANTES, ANTICIPOS)', (float) $liquidacion->otras_deducciones, 'GENERAL');
+        $lineas[] = $this->lineaBanco('banco', 'NETO PAGADO LIQUIDACIÓN '.$empleado->nombre_completo, $banco, $empleado->nombre_completo, (string) $empleado->numero_documento);
+
+        return [...$lineas, ...$this->reversaProvision('REVERSA PROVISIÓN PREST. SOC. ESTA LIQUIDACIÓN', $liquidacion->subtotalPrestaciones())];
+    }
+
+    /**
+     * Neto pagado por forma de pago, en total y no por empleado: bancos (cuadra el comprobante) y efectivo.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function pagos(LiquidacionNomina $liquidacion, ?Banco $banco, string $concepto): array
+    {
+        $efectivo = (float) $this->filas($liquidacion)->where('medio_pago', 'Efectivo')->sum('neto_pagar');
+
+        return [
+            $this->linea('neto_efectivo', 'efectivo', $concepto.' - EFECTIVO', $efectivo, 'GENERAL'),
+            $this->lineaBanco('neto_bancos', $concepto.' - BANCOS', $banco),
+        ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function reversaProvision(string $concepto, float $valor): array
+    {
+        return [
+            ['debito' => $valor, 'credito' => 0.0] + $this->linea('reversa_pasivo', 'provision_pasivo', $concepto, 0, 'GENERAL'),
+            ['debito' => 0.0, 'credito' => $valor] + $this->linea('reversa_gasto', 'provision_gasto', $concepto, 0, 'GENERAL'),
+        ];
+    }
+
+    /**
+     * Línea con la cuenta y la naturaleza del concepto.
+     *
+     * @return array<string, mixed>
+     */
+    private function linea(string $clave, string $concepto, string $texto, float $valor, string $tercero, string $identificacion = ''): array
+    {
+        $cuenta = $this->cuentas()->get($concepto);
+        $esDebito = ($cuenta?->naturaleza ?? CuentaContableNomina::NATURALEZA_DEBITO) === CuentaContableNomina::NATURALEZA_DEBITO;
+
+        return [
+            'clave' => $clave,
+            'cuenta' => $cuenta?->cuenta,
+            'concepto' => $texto,
+            'tercero' => $tercero,
+            'identificacion' => $identificacion,
+            'debito' => $esDebito ? round($valor) : 0.0,
+            'credito' => $esDebito ? 0.0 : round($valor),
+            'banco' => false,
+        ];
+    }
+
+    /**
+     * Línea del banco: el valor lo pone cuadrarConBanco().
+     *
+     * @return array<string, mixed>
+     */
+    private function lineaBanco(string $clave, string $concepto, ?Banco $banco, ?string $tercero = null, string $identificacion = ''): array
+    {
+        return [
+            'clave' => $clave,
+            'cuenta' => $banco?->cuenta_contable ?: $this->cuentas()->get('bancos')?->cuenta,
+            'concepto' => $concepto,
+            'tercero' => $tercero ?? ($banco?->name ? mb_strtoupper($banco->name) : 'ELEGIR BANCO'),
+            'identificacion' => $identificacion,
+            'debito' => 0.0,
+            'credito' => 0.0,
+            'banco' => true,
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $lineas
+     * @return list<array<string, mixed>>
+     */
+    private function cuadrarConBanco(array $lineas): array
+    {
+        $saldo = 0.0;
+        foreach ($lineas as $linea) {
+            if (! $linea['banco']) {
+                $saldo += $linea['debito'] - $linea['credito'];
+            }
+        }
+
+        foreach ($lineas as &$linea) {
+            if ($linea['banco']) {
+                $linea['debito'] = max(-$saldo, 0.0);
+                $linea['credito'] = max($saldo, 0.0);
+                $linea['calculado'] = ['debito' => $linea['debito'], 'credito' => $linea['credito']];
+                $linea['ajustado'] = false;
+                $saldo = 0.0;
+            }
+        }
+
+        return $lineas;
+    }
+
+    /**
+     * @return Collection<int, LiquidacionNominaEmpleado>
+     */
+    private function filas(LiquidacionNomina $liquidacion): Collection
+    {
+        return $liquidacion->empleados()->with('empleado')->get()
+            ->sortBy(fn (LiquidacionNominaEmpleado $fila): string => $fila->empleado->nombreParaNomina())
+            ->values();
+    }
+
+    private function nombre(string $concepto): string
+    {
+        return (string) $this->cuentas()->get($concepto)?->nombre;
+    }
+
+    /**
+     * @return Collection<string, CuentaContableNomina>
+     */
+    private function cuentas(): Collection
+    {
+        return $this->cuentas ??= CuentaContableNomina::query()->get()->keyBy('concepto');
+    }
+}
