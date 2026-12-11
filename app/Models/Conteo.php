@@ -41,7 +41,7 @@ class Conteo extends Model
      *
      * @var list<string>
      */
-    public const SECCIONES_EDITABLES_CERRADO = ['efectivo', 'gastos'];
+    public const SECCIONES_EDITABLES_CERRADO = ['efectivo', 'gastos', 'moneda'];
 
     protected $fillable = [
         'numero',

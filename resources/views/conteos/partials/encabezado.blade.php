@@ -83,7 +83,7 @@
 @if ($editableCerrado ?? false)
     <div class="alert alert-info" id="conteo-cerrado-editable">
         <i class="bi bi-unlock-fill" aria-hidden="true"></i> Conteo cerrado: como administración puede corregir
-        {{ $seccion === 'efectivo' ? 'los retiros antes de este cierre (billetes y moneda no se modifican)' : 'los gastos y retiros y el destino de los fondos' }}.
+        {{ match ($seccion) { 'efectivo' => 'los retiros antes de este cierre (billetes y moneda no se modifican)', 'moneda' => 'los retiros de moneda y su destino de los fondos (el saldo inicial no se modifica)', default => 'los gastos y retiros y el destino de los fondos' } }}.
         Los cambios se reflejan en el comprobante y en lo que pasa a los conteos siguientes.
     </div>
 @elseif (! $editable && $seccion !== 'comprobante')

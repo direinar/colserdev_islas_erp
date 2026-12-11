@@ -25,7 +25,8 @@ class ConteoMovimiento extends Model
     }
 
     /**
-     * Gastos: destino de los fondos (cuenta, destino, tercero y NIT) con que va al comprobante.
+     * Destino de los fondos (cuenta, destino, tercero y NIT) con que va al comprobante: gastos,
+     * retiros antes del cierre y retiros de moneda.
      */
     public function cuenta()
     {

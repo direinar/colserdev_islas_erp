@@ -147,6 +147,33 @@ test('los retiros antes de este cierre se eligen de la misma lista y los anterio
     expect(collect(app(ComprobanteConteoService::class)->comprobante($conteo->fresh())['lineas'])->firstWhere('cuenta', null)['concepto'])->toBe('CARLOS BELTRAN - PAGO SERVICIO LUZ CON CONTEO No.1');
 });
 
+test('los retiros de moneda se eligen del destino de los fondos y van al comprobante contra caja', function () {
+    $conteo = crearConteoComprobante($this, '2026-11-23');
+    $chevron = ConteoCuenta::create(['cuenta' => '22050501', 'concepto' => 'CONSIGNACION CHEVRON', 'tercero' => 'CHEVRON PETROLEUM', 'nit' => '860005223']);
+
+    $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'moneda']))->assertOk()
+        ->assertSee('name="filas[0][conteo_cuenta_id]"', false)
+        ->assertSee('>CONSIGNACION CHEVRON - CHEVRON PETROLEUM</option>', false);
+
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'moneda']), [
+        'filas' => [['conteo_cuenta_id' => $chevron->id, 'valor' => '1.500.000']],
+        'saldo_moneda_inicial' => '2.000.000',
+    ])->assertSessionHasNoErrors();
+
+    expect($conteo->movimientos()->where('tipo', 'retiro_moneda')->sole())->conteo_cuenta_id->toBe($chevron->id)->concepto->toBe('CONSIGNACION CHEVRON - CHEVRON PETROLEUM')
+        ->and(app(ConteoService::class)->resumen($conteo->fresh())['retiros_moneda'])->toBe(1500000.0);
+
+    $comprobante = $this->actingAs($this->admin)->get(route('conteos.seccion', [$conteo, 'comprobante']))->viewData('comprobante');
+    expect(array_map(fn (array $linea): array => [$linea['cuenta'], $linea['concepto'], $linea['tercero'], $linea['debito'], $linea['credito']], $comprobante['lineas']))->toBe([
+        ['22050501', 'CONSIGNACION CHEVRON CON CONTEO No.1', 'CHEVRON PETROLEUM', 1500000.0, 0.0],
+        ['11050501', 'CONTEO No.1', null, 0.0, 1500000.0],
+    ])->and($comprobante['debito'])->toBe($comprobante['credito']);
+
+    // Una fila con valor exige el concepto.
+    $this->actingAs($this->admin)->post(route('conteos.guardar', [$conteo, 'moneda']), ['filas' => [['conteo_cuenta_id' => '', 'valor' => '5.000']]])
+        ->assertSessionHasErrors(['filas.0.conteo_cuenta_id' => 'Seleccione el concepto de la fila 1 de retiros de moneda.']);
+});
+
 test('los comprobantes se consultan por rango de fechas en Informes, uno por conteo con su No., en pantalla y en Excel', function () {
     $primero = crearConteoComprobante($this, '2026-11-08');
     $this->actingAs($this->admin)->post(route('conteos.guardar', [$primero, 'gastos']), ['aplicaciones' => destinosDelEjemplo($this)]);

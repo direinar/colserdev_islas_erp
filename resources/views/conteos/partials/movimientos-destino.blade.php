@@ -1,8 +1,8 @@
 {{--
     Tabla de movimientos del conteo cuyo concepto se elige de la misma lista del destino de los fondos
-    (DESTINO - TERCERO): GASTOS Y RETIROS EN ESTE CONTEO (los gastos van al comprobante contable de
-    conteo) y RETIROS ANTES DE ESTE CIERRE.
-    Parámetros: $tipo (ConteoMovimiento::TIPO_GASTO | TIPO_RETIRO), $id (prefijo de los ids),
+    (DESTINO - TERCERO): GASTOS Y RETIROS EN ESTE CONTEO, RETIROS ANTES DE ESTE CIERRE y RETIROS DE
+    MONEDA. Todos van al comprobante contable de conteo.
+    Parámetros: $tipo (ConteoMovimiento::TIPO_GASTO | TIPO_RETIRO | TIPO_RETIRO_MONEDA), $id (prefijo de los ids),
     $totalEtiqueta y $total.
 --}}
 @php

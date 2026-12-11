@@ -115,7 +115,7 @@ test('el conteo cuadra efectivo, consignaciones internas, gastos, consignaciones
         ['conteo_cuenta_id' => $davivienda->id, 'valor' => '733.000'],
     ]])->assertSessionHasNoErrors();
 
-    guardarSeccion($admin, $conteo, 'moneda', ['filas' => [['concepto' => 'Cambio a banco', 'valor' => '50.000']], 'saldo_moneda_inicial' => '2.248.100'])
+    guardarSeccion($admin, $conteo, 'moneda', ['filas' => [['conteo_cuenta_id' => $davivienda->id, 'valor' => '50.000']], 'saldo_moneda_inicial' => '2.248.100'])
         ->assertSessionHasNoErrors();
 
     $resumen = app(ConteoService::class)->resumen($conteo->fresh());
@@ -191,10 +191,11 @@ test('el conteo siguiente arranca en el ultimo No. y el saldo de moneda del ante
     guardarSeccion($admin, $segundo, 'consignaciones', ['ultima_consignacion' => '4565'])
         ->assertSessionHasErrors(['ultima_consignacion' => 'El último No. de consignación debe ser mayor que el último del conteo anterior (4565).']);
 
-    // Conteo cerrado: consignaciones y control de moneda no se modifican; en el cuadre de efectivo
-    // billetes y moneda tampoco (administración solo corrige los retiros).
+    // Conteo cerrado: consignaciones no se modifican; en el cuadre de efectivo billetes y moneda tampoco
+    // y en el control de moneda el saldo inicial tampoco (administración solo corrige los retiros).
     guardarSeccion($admin, $primero, 'consignaciones', ['ultima_consignacion' => '4570'])->assertSessionHasErrors('conteo');
-    guardarSeccion($admin, $primero, 'moneda', ['filas' => []])->assertSessionHasErrors('conteo');
+    guardarSeccion($admin, $primero, 'moneda', ['filas' => [], 'saldo_moneda_inicial' => '1'])->assertSessionHasNoErrors();
+    expect((float) $primero->fresh()->saldo_moneda_inicial)->toBe(2248100.0);
     guardarSeccion($admin, $primero, 'efectivo', ['moneda' => '1', 'billetes' => []])->assertSessionHasNoErrors();
     expect((float) $primero->fresh()->moneda)->toBe(100000.0)
         ->and((float) $primero->billetes()->sum('valor'))->toBe(1000000.0);

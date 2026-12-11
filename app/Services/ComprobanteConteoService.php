@@ -61,11 +61,11 @@ class ComprobanteConteoService
             ];
         }
 
-        // Gastos y retiros en este conteo, y después los retiros antes de este cierre: débito a la cuenta
-        // del concepto y crédito a caja por el mismo valor.
+        // Gastos y retiros en este conteo, los retiros antes de este cierre y los retiros de moneda:
+        // débito a la cuenta del concepto y crédito a caja por el mismo valor.
         $movimientos = $conteo->movimientos()->with('cuenta')
-            ->whereIn('tipo', [ConteoMovimiento::TIPO_GASTO, ConteoMovimiento::TIPO_RETIRO])
-            ->orderByRaw('tipo = ? desc', [ConteoMovimiento::TIPO_GASTO])
+            ->whereIn('tipo', [ConteoMovimiento::TIPO_GASTO, ConteoMovimiento::TIPO_RETIRO, ConteoMovimiento::TIPO_RETIRO_MONEDA])
+            ->orderByRaw('case tipo when ? then 0 when ? then 1 else 2 end', [ConteoMovimiento::TIPO_GASTO, ConteoMovimiento::TIPO_RETIRO])
             ->orderBy('id')
             ->get()
             ->filter(fn (ConteoMovimiento $movimiento): bool => round((float) $movimiento->valor, 2) != 0.0);

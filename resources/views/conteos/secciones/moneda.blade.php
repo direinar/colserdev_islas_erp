@@ -12,12 +12,14 @@
                 <div class="card">
                     <div class="card-header fw-bold">RETIROS DE MONEDA</div>
                     <div class="card-body">
-                        @include('conteos.partials.filas', [
-                            'filas' => $conteo->movimientos->where('tipo', \App\Models\ConteoMovimiento::TIPO_RETIRO_MONEDA),
-                            'columnas' => ['concepto' => 'CONCEPTO'],
+                        @include('conteos.partials.movimientos-destino', [
+                            'editable' => $editable || $editableCerrado,
+                            'tipo' => \App\Models\ConteoMovimiento::TIPO_RETIRO_MONEDA,
+                            'id' => 'retiros-moneda',
                             'totalEtiqueta' => 'TOTAL RETIROS DE MONEDA',
                             'total' => $resumen['retiros_moneda'],
                         ])
+                        <p class="small text-muted mt-2 mb-0">El concepto es el destino de los fondos: cada retiro va al comprobante contable de conteo contra la caja.</p>
                     </div>
                 </div>
             </div>
@@ -65,7 +67,7 @@
             </div>
         </div>
 
-        @if ($editable)
+        @if ($editable || $editableCerrado)
             <div class="text-end mt-3">
                 <button type="submit" class="btn btn-primary"><i class="bi bi-save" aria-hidden="true"></i> GUARDAR</button>
             </div>

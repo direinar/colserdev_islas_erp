@@ -207,7 +207,7 @@ class ConteoService
                 'efectivo' => $cerrado ? $this->guardarRetiros($conteo, $datos) : $this->guardarEfectivo($conteo, $datos),
                 'consignaciones' => $this->guardarConsignaciones($conteo, $datos),
                 'gastos' => $this->guardarCuadre($conteo, $datos),
-                'moneda' => $this->guardarMoneda($conteo, $datos),
+                'moneda' => $this->guardarMoneda($conteo, $datos, $cerrado),
             };
         });
     }
@@ -265,7 +265,7 @@ class ConteoService
     }
 
     /**
-     * Gastos y retiros en este conteo y retiros antes de este cierre: cada fila es un destino de la
+     * Gastos y retiros en este conteo, retiros antes de este cierre y retiros de moneda: cada fila es un destino de la
      * tabla de destinos de los fondos (DESTINO - TERCERO) y su valor. Una fila con valor exige el
      * concepto. El concepto se guarda también como texto para el informe y el Excel del conteo.
      *
@@ -297,27 +297,6 @@ class ConteoService
         $conteo->movimientos()->where('tipo', $tipo)->delete();
         foreach ($validas as $fila) {
             $conteo->movimientos()->create($fila);
-        }
-    }
-
-    /**
-     * @param  array<int, mixed>  $filas
-     */
-    private function guardarMovimientos(Conteo $conteo, string $tipo, array $filas): void
-    {
-        $conteo->movimientos()->where('tipo', $tipo)->delete();
-
-        foreach ($filas as $fila) {
-            if (! is_array($fila) || $this->filaVacia($fila, ['nombre', 'concepto', 'valor'])) {
-                continue;
-            }
-
-            $conteo->movimientos()->create([
-                'tipo' => $tipo,
-                'nombre' => trim((string) ($fila['nombre'] ?? '')) ?: null,
-                'concepto' => trim((string) ($fila['concepto'] ?? '')) ?: null,
-                'valor' => NumberParser::money($fila['valor'] ?? null),
-            ]);
         }
     }
 
@@ -488,12 +467,16 @@ class ConteoService
     /**
      * @param  array<string, mixed>  $datos
      */
-    private function guardarMoneda(Conteo $conteo, array $datos): void
+    private function guardarMoneda(Conteo $conteo, array $datos, bool $cerrado = false): void
     {
-        $this->guardarMovimientos($conteo, ConteoMovimiento::TIPO_RETIRO_MONEDA, $datos['filas'] ?? []);
+        // Retiros de moneda: concepto de la lista del destino de los fondos (van al comprobante contable).
+        if (array_key_exists('filas', $datos)) {
+            $this->guardarMovimientosConDestino($conteo, ConteoMovimiento::TIPO_RETIRO_MONEDA, (array) ($datos['filas'] ?? []), 'retiros de moneda');
+        }
 
         // En el primer conteo el saldo que viene se digita (como el saldo inicial de cartera).
-        if ($conteo->esPrimero() && array_key_exists('saldo_moneda_inicial', $datos)) {
+        // En un conteo cerrado el saldo inicial no cambia (administración solo corrige los retiros).
+        if (! $cerrado && $conteo->esPrimero() && array_key_exists('saldo_moneda_inicial', $datos)) {
             $conteo->update(['saldo_moneda_inicial' => NumberParser::money($datos['saldo_moneda_inicial'])]);
         }
     }
