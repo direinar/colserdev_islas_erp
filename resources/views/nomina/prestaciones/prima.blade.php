@@ -41,6 +41,14 @@
         </div>
     @endif
 
+    @if (collect($filas)->contains('termino_fijo', true))
+        <div class="alert alert-warning small d-print-none">
+            <i class="bi bi-question-circle" aria-hidden="true"></i> <strong>Contratos a término fijo:</strong> las renovaciones sin liquidación de prestaciones no cortan el semestre;
+            la prima se liquida desde la fecha de ingreso del primer contrato. Antes de liquidar, verifique si el último contrato se liquidó con prestaciones:
+            si fue así, registre en la ficha del empleado «Prestaciones liquidadas hasta».
+        </div>
+    @endif
+
     <div class="table-responsive">
         <table class="table table-bordered table-sm nm-tabla">
             <thead class="table-primary">
@@ -63,7 +71,11 @@
                         <td class="col-fija">{{ $fila['empleado']->nombre_completo }}
                             @if ($fila['sin_historial']) <span class="badge text-bg-info">SIN HISTORIAL</span> @endif
                         </td>
-                        <td>{{ $fila['fecha_ingreso']?->format('d/m/Y') }}</td>
+                        <td>{{ $fila['fecha_ingreso']?->format('d/m/Y') }}
+                            @if ($fila['termino_fijo'])
+                                <div class="small text-muted">Término fijo · prestaciones desde {{ $fila['prestaciones_desde']->format('d/m/Y') }}</div>
+                            @endif
+                        </td>
                         <td class="num">{{ $fila['dias'] }}</td>
                         @foreach ($mesesSemestre as $mes)
                             <td class="num">{{ isset($fila['meses'][$mes]) ? $dinero($fila['meses'][$mes]) : '' }}</td>
@@ -92,6 +104,6 @@
     @include('nomina.prestaciones.aplicar', [
         'concepto' => 'prima',
         'valores' => collect($filas)->mapWithKeys(fn (array $fila): array => [$fila['empleado']->id => $fila['prima']])->all(),
-        'texto' => 'Pagar la prima en la nómina de',
+        'texto' => 'Pagar la prima en la',
     ])
 @endsection

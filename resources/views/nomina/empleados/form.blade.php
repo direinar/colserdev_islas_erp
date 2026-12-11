@@ -56,6 +56,7 @@
             <label for="campo-fecha_ingreso" class="form-label">Fecha de ingreso</label>
             <input id="campo-fecha_ingreso" type="date" name="fecha_ingreso" class="form-control"
                 value="{{ old('fecha_ingreso', $empleado?->fecha_ingreso?->toDateString()) }}" required>
+            <div class="form-text">En término fijo, la del primer contrato (las renovaciones no la cambian).</div>
         </div>
         <div class="col-md-4 mb-3">
             <label for="campo-salario_basico" class="form-label">Sueldo básico mensual</label>
@@ -78,6 +79,12 @@
             <input id="campo-fecha_vencimiento_contrato" type="date" name="fecha_vencimiento_contrato" class="form-control"
                 value="{{ old('fecha_vencimiento_contrato', $empleado?->fecha_vencimiento_contrato?->toDateString()) }}">
             <div class="form-text">Obligatorio para término fijo y aprendizaje.</div>
+        </div>
+        <div class="col-md-4 mb-3">
+            <label for="campo-prestaciones_liquidadas_hasta" class="form-label">Prestaciones liquidadas hasta</label>
+            <input id="campo-prestaciones_liquidadas_hasta" type="date" name="prestaciones_liquidadas_hasta" class="form-control"
+                value="{{ old('prestaciones_liquidadas_hasta', $empleado?->prestaciones_liquidadas_hasta?->toDateString()) }}">
+            <div class="form-text">Solo si al renovar el contrato se liquidaron las prestaciones: la prima, cesantías y vacaciones se cuentan desde el día siguiente.</div>
         </div>
         <div class="col-md-4 mb-3 d-flex flex-column justify-content-center">
             <div class="form-check">

@@ -89,19 +89,25 @@ test('acumula las nominas aprobadas, calcula la prima del semestre y la lleva a 
     $this->actingAs($this->admin)->get(route('nomina.prestaciones.prima', ['anio' => 2026, 'semestre' => 2]))
         ->assertOk()->assertSee('Prima semestral · Segundo semestre 2026')->assertSee('1.000.000');
 
+    // Llevar a nómina crea la nómina adicional de liquidación de prestaciones sociales de diciembre.
     $diciembre = app(NominaLiquidacionService::class)->crear(2026, 12);
-    $this->actingAs($this->admin)->post(route('nomina.prestaciones.aplicar'), [
-        'concepto' => 'prima', 'liquidacion_id' => $diciembre->id, 'valores' => [$rosa->id => 1000000, $nuevo->id => 364772],
-    ])->assertRedirect(route('nomina.nominas.show', $diciembre));
+    $aplicar = ['concepto' => 'prima', 'anio' => 2026, 'mes' => 12, 'valores' => [$rosa->id => 1000000, $nuevo->id => 364772]];
+    $this->actingAs($this->admin)->post(route('nomina.prestaciones.aplicar'), $aplicar)->assertSessionHasNoErrors();
 
-    $filaRosa = $diciembre->empleados()->where('empleado_id', $rosa->id)->sole();
-    expect($filaRosa->prima)->toBe(1000000.0)
-        ->and($filaRosa->total_devengado)->toBe(2000000.0 + 1000000.0);
+    $prestaciones = LiquidacionNomina::query()->where('tipo', LiquidacionNomina::TIPO_PRESTACIONES)->sole();
+    $filaRosa = $prestaciones->empleados()->where('empleado_id', $rosa->id)->sole();
+    expect($prestaciones->mes)->toBe(12)
+        ->and($filaRosa->prima)->toBe(1000000.0)
+        ->and($filaRosa->basico)->toBe(0.0)
+        ->and($filaRosa->neto_pagar)->toBe(1000000.0)
+        ->and((float) $diciembre->empleados()->sum('prima'))->toBe(0.0);
 
-    // A una nómina aprobada no se lleva.
-    $this->actingAs($this->admin)->post(route('nomina.prestaciones.aplicar'), [
-        'concepto' => 'prima', 'liquidacion_id' => $agosto->id, 'valores' => [$rosa->id => 1],
-    ])->assertSessionHasErrors('liquidacion_id');
+    // Se vuelve a llevar a la misma nómina mientras esté abierta; cerrada, se crea otra.
+    $this->actingAs($this->admin)->post(route('nomina.prestaciones.aplicar'), $aplicar)->assertRedirect(route('nomina.nominas.show', $prestaciones));
+    $prestaciones->update(['estado' => LiquidacionNomina::ESTADO_APROBADA]);
+    $this->actingAs($this->admin)->post(route('nomina.prestaciones.aplicar'), $aplicar)->assertSessionHasNoErrors();
+    expect(LiquidacionNomina::query()->where('tipo', LiquidacionNomina::TIPO_PRESTACIONES)->count())->toBe(2);
+    $prestaciones->update(['estado' => LiquidacionNomina::ESTADO_BORRADOR]);
 
     // Certificado de ingresos del año.
     $this->actingAs($this->admin)->get(route('nomina.acumulados.certificado', [$rosa, 'anio' => 2026]))
@@ -114,12 +120,43 @@ test('consolida cesantias, intereses y vacaciones del año', function () {
     Empleado::factory()->create(['nombre_corto' => 'ROSA', 'fecha_ingreso' => '2024-01-01']);
     nominaAprobada(2026, 1);
 
-    $fila = app(PrestacionesSocialesService::class)->consolidacion(2026)[0];
-    // Hoja CONSOLIDACION PRESTAC: cesantías = promedio × días / 360; intereses 12 %; vacaciones = promedio × días / 720.
-    expect($fila)->toMatchArray(['dias' => 360, 'promedio' => 2000000.0, 'cesantias' => 2000000.0, 'intereses' => 240000.0, 'vacaciones' => 1000000.0]);
+    $rosa = Empleado::query()->sole();
+    // Disfrutó 15 días: de 1.080 días (45 causados) se deben 30.
+    $rosa->vacaciones()->create(['fecha_inicio' => '2025-06-01', 'dias_disfrutados' => 15, 'periodo' => '2024-2025']);
 
-    $this->actingAs($this->admin)->get(route('nomina.prestaciones.consolidacion', ['anio' => 2026]))
-        ->assertOk()->assertSee('Cesantías a consignar al fondo')->assertSee('240.000');
+    $fila = app(PrestacionesSocialesService::class)->consolidacion(2026)[0];
+    // Cesantías = promedio × días / 360; intereses 12 %; vacaciones = días que se deben × sueldo / 30; sin salud ni pensión.
+    expect($fila)->toMatchArray(['dias' => 360, 'promedio' => 2000000.0, 'cesantias' => 2000000.0, 'intereses' => 240000.0,
+        'dias_vacaciones' => 30.0, 'vacaciones' => 1750905.0])
+        ->and($fila)->not->toHaveKeys(['salud', 'pension'])
+        // La prima del segundo semestre no se ha pagado: queda pendiente.
+        ->and($fila['prima_pendiente'])->toBeGreaterThan(0.0);
+
+    $pantalla = $this->actingAs($this->admin)->get(route('nomina.prestaciones.consolidacion', ['anio' => 2026]))
+        ->assertOk()->assertSee('Cesantías a consignar al fondo')->assertSee('240.000')->assertSee('PRIMA PENDIENTE')
+        ->assertSee('COMPROBANTE CONTABLE DE CONSOLIDACIÓN DE PRESTACIONES SOCIALES');
+    $comprobante = $pantalla->viewData('comprobante');
+    $lineas = collect($comprobante['lineas']);
+    expect($comprobante['debito'])->toBe($comprobante['credito'])
+        ->and($lineas->firstWhere('clave', 'consolidado_cesantias|'.$rosa->id))->toMatchArray(['cuenta' => '251010', 'credito' => 2000000.0])
+        ->and($lineas->firstWhere('clave', 'vacaciones|'.$rosa->id))->toMatchArray(['cuenta' => '510539', 'debito' => 1750905.0])
+        ->and($lineas->firstWhere('clave', 'reversa_pasivo'))->toMatchArray(['cuenta' => '261025', 'debito' => 2000000.0 + 240000.0 + 1750905.0]);
+});
+
+test('en termino fijo la prima va desde el ingreso salvo que las prestaciones se hayan liquidado al renovar', function () {
+    // Renovaciones sin liquidar: el semestre completo.
+    $fijo = Empleado::factory()->create(['nombre_corto' => 'GROSSO', 'fecha_ingreso' => '2025-11-05', 'tipo_contrato' => 'fijo', 'fecha_vencimiento_contrato' => '2027-11-05']);
+    $prima = fn () => collect(app(PrestacionesSocialesService::class)->primaSemestral(2026, 2))->firstWhere('empleado.id', $fijo->id);
+    expect($prima())->toMatchArray(['dias' => 180, 'termino_fijo' => true]);
+
+    // Al renovar se liquidaron las prestaciones hasta el 31 de agosto: cuenta desde el 1 de septiembre.
+    $this->actingAs($this->admin)->get(route('nomina.empleados.edit', $fijo))->assertOk()->assertSee('Prestaciones liquidadas hasta');
+    $fijo->update(['prestaciones_liquidadas_hasta' => '2026-08-31']);
+    expect($prima())->toMatchArray(['dias' => 120])
+        ->and($prima()['prestaciones_desde']->toDateString())->toBe('2026-09-01');
+
+    $this->actingAs($this->admin)->get(route('nomina.prestaciones.prima', ['anio' => 2026, 'semestre' => 2]))
+        ->assertOk()->assertSee('Término fijo · prestaciones desde 01/09/2026')->assertSee('NÓMINA DE LIQUIDACIÓN DE PRESTACIONES SOCIALES MES DE DICIEMBRE 2026');
 });
 
 test('controla vacaciones, dotacion y emite la certificacion laboral', function () {

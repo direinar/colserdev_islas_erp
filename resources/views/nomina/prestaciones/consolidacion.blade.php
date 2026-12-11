@@ -5,13 +5,14 @@
 @php
     $dinero = fn (float $valor): string => number_format($valor, 0, ',', '.');
     $suma = fn (string $campo): string => $dinero(array_sum(array_column($filas, $campo)));
+    $hayPrimaPendiente = array_sum(array_column($filas, 'prima_pendiente')) > 0;
 @endphp
 
 @section('content')
     @include('nomina.partials.estilos')
 
     <x-page-header :title="'Consolidación de prestaciones al 31 de diciembre de '.$anio" icon="safe"
-        subtitle="Cesantías (promedio × días ÷ 360), intereses (12 % anual proporcional), vacaciones (promedio × días ÷ 720) y pagos del año.">
+        subtitle="Cesantías (promedio × días ÷ 360), intereses (12 % anual proporcional) y vacaciones que se deben según el libro de vacaciones (días × sueldo ÷ 30). Sin descuentos de salud ni pensión.">
         <form method="GET" action="{{ route('nomina.prestaciones.consolidacion') }}" class="d-flex gap-2 align-items-end">
             <div>
                 <label for="anio" class="form-label">AÑO</label>
@@ -29,7 +30,7 @@
         <div class="nm-kpi nm-verde"><span class="nm-kpi-icono"><i class="bi bi-percent" aria-hidden="true"></i></span>
             <span><span class="nm-kpi-valor d-block">$ {{ $suma('intereses') }}</span><span class="nm-kpi-titulo">Intereses a pagar al trabajador</span></span></div>
         <div class="nm-kpi nm-amarillo"><span class="nm-kpi-icono"><i class="bi bi-sun" aria-hidden="true"></i></span>
-            <span><span class="nm-kpi-valor d-block">$ {{ $suma('vacaciones') }}</span><span class="nm-kpi-titulo">Vacaciones causadas</span></span></div>
+            <span><span class="nm-kpi-valor d-block">$ {{ $suma('vacaciones') }}</span><span class="nm-kpi-titulo">Vacaciones que se deben</span></span></div>
     </div>
 
     <div class="table-responsive">
@@ -44,10 +45,11 @@
                     <th class="num">PROMEDIO</th>
                     <th class="num">CESANTÍAS</th>
                     <th class="num">INTERESES</th>
+                    <th class="num">DÍAS VAC.</th>
                     <th class="num">VACACIONES</th>
-                    <th class="num">PRIMA PAGADA</th>
-                    <th class="num">SALUD</th>
-                    <th class="num">PENSIÓN</th>
+                    @if ($hayPrimaPendiente)
+                        <th class="num">PRIMA PENDIENTE</th>
+                    @endif
                 </tr>
             </thead>
             <tbody>
@@ -63,13 +65,14 @@
                         <td class="num">{{ $dinero($fila['promedio']) }}</td>
                         <td class="num fw-bold">{{ $dinero($fila['cesantias']) }}</td>
                         <td class="num fw-bold">{{ $dinero($fila['intereses']) }}</td>
+                        <td class="num">{{ number_format($fila['dias_vacaciones'], 2, ',', '.') }}</td>
                         <td class="num">{{ $dinero($fila['vacaciones']) }}</td>
-                        <td class="num">{{ $dinero($fila['prima_pagada']) }}</td>
-                        <td class="num">{{ $dinero($fila['salud']) }}</td>
-                        <td class="num">{{ $dinero($fila['pension']) }}</td>
+                        @if ($hayPrimaPendiente)
+                            <td class="num">{{ $fila['prima_pendiente'] > 0 ? $dinero($fila['prima_pendiente']) : '—' }}</td>
+                        @endif
                     </tr>
                 @empty
-                    <tr><td colspan="21" class="text-center text-muted py-4">No hay empleados vinculados en {{ $anio }}.</td></tr>
+                    <tr><td colspan="20" class="text-center text-muted py-4">No hay empleados vinculados en {{ $anio }}.</td></tr>
                 @endforelse
             </tbody>
             @if ($filas)
@@ -78,21 +81,26 @@
                         <td class="col-fija" colspan="15">TOTALES</td>
                         <td class="num">{{ $suma('cesantias') }}</td>
                         <td class="num">{{ $suma('intereses') }}</td>
+                        <td></td>
                         <td class="num">{{ $suma('vacaciones') }}</td>
-                        <td class="num">{{ $suma('prima_pagada') }}</td>
-                        <td class="num">{{ $suma('salud') }}</td>
-                        <td class="num">{{ $suma('pension') }}</td>
+                        @if ($hayPrimaPendiente)
+                            <td class="num">{{ $suma('prima_pendiente') }}</td>
+                        @endif
                     </tr>
                 </tfoot>
             @endif
         </table>
     </div>
     <p class="small text-muted">Las cesantías se consignan al fondo de cada trabajador antes del 14 de febrero; los intereses se pagan al trabajador en enero.
-        Sin nóminas aprobadas en el año, la base es el sueldo básico más el auxilio de transporte.</p>
+        Sin nóminas cerradas en el año, la base es el sueldo básico más el auxilio de transporte. La prima pendiente solo aparece si la del segundo semestre no se ha pagado.</p>
 
     @include('nomina.prestaciones.aplicar', [
         'concepto' => 'intereses_cesantias',
         'valores' => collect($filas)->mapWithKeys(fn (array $fila): array => [$fila['empleado']->id => $fila['intereses']])->all(),
-        'texto' => 'Pagar los intereses de cesantías en la nómina de',
+        'texto' => 'Pagar los intereses de cesantías en la',
     ])
+
+    <div class="mt-4">
+        @include('nomina.partials.comprobante', ['comprobante' => $comprobante])
+    </div>
 @endsection

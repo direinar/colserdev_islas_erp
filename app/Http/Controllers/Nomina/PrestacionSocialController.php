@@ -4,12 +4,12 @@ namespace App\Http\Controllers\Nomina;
 
 use App\Http\Controllers\Controller;
 use App\Models\Nomina\LiquidacionNomina;
+use App\Services\Nomina\ComprobantesNominaService;
 use App\Services\Nomina\NominaLiquidacionService;
 use App\Services\Nomina\PrestacionesSocialesService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -34,12 +34,11 @@ class PrestacionSocialController extends Controller
             'anio' => $anio,
             'semestre' => $semestre,
             'filas' => $this->prestaciones->primaSemestral($anio, $semestre),
-            'nominasBorrador' => $this->nominasBorrador(),
-            'nominaSugerida' => LiquidacionNomina::query()->where('anio', $anio)->where('mes', $semestre === 1 ? 6 : 12)->where('estado', LiquidacionNomina::ESTADO_BORRADOR)->value('id'),
+            'destino' => ['anio' => $anio, 'mes' => $semestre === 1 ? 6 : 12],
         ]);
     }
 
-    public function consolidacion(Request $request): View
+    public function consolidacion(Request $request, ComprobantesNominaService $comprobantes): View
     {
         $request->validate(['anio' => ['nullable', 'integer', 'min:2020', 'max:2100']]);
         $anio = $request->integer('anio') ?: now()->year;
@@ -47,27 +46,30 @@ class PrestacionSocialController extends Controller
         return view('nomina.prestaciones.consolidacion', [
             'anio' => $anio,
             'filas' => $this->prestaciones->consolidacion($anio),
-            'nominasBorrador' => $this->nominasBorrador(),
-            'nominaSugerida' => LiquidacionNomina::query()->where('anio', $anio + 1)->where('mes', 1)->where('estado', LiquidacionNomina::ESTADO_BORRADOR)->value('id'),
+            'destino' => ['anio' => $anio + 1, 'mes' => 1],
+            'comprobante' => $comprobantes->generar('consolidacion', $anio),
         ]);
     }
 
     /**
-     * Lleva la prima o los intereses de cesantías calculados a una nómina en borrador.
+     * Lleva la prima o los intereses de cesantías calculados a la nómina de liquidación de prestaciones
+     * sociales del mes (adicional a la del mes): usa la que esté abierta o crea una nueva.
      */
     public function aplicar(Request $request, NominaLiquidacionService $nomina): RedirectResponse
     {
         $validated = $request->validate([
             'concepto' => ['required', Rule::in(['prima', 'intereses_cesantias'])],
-            'liquidacion_id' => ['required', 'integer', Rule::exists('nomina_liquidaciones', 'id')->where('estado', LiquidacionNomina::ESTADO_BORRADOR)],
+            'anio' => ['required', 'integer', 'min:2020', 'max:2100'],
+            'mes' => ['required', 'integer', 'between:1,12'],
             'valores' => ['required', 'array'],
             'valores.*' => ['numeric', 'min:0'],
-        ], [
-            'liquidacion_id.required' => 'Elija la nómina en borrador donde se pagará.',
-            'liquidacion_id.exists' => 'La nómina elegida no existe o ya está aprobada.',
         ]);
 
-        $liquidacion = LiquidacionNomina::findOrFail($validated['liquidacion_id']);
+        $liquidacion = LiquidacionNomina::query()
+            ->where('tipo', LiquidacionNomina::TIPO_PRESTACIONES)->where('anio', $validated['anio'])->where('mes', $validated['mes'])
+            ->where('estado', LiquidacionNomina::ESTADO_BORRADOR)->latest('id')->first();
+
+        $liquidacion ??= $nomina->crear((int) $validated['anio'], (int) $validated['mes'], LiquidacionNomina::TIPO_PRESTACIONES);
         $aplicados = 0;
 
         DB::transaction(function () use ($liquidacion, $validated, &$aplicados): void {
@@ -83,14 +85,6 @@ class PrestacionSocialController extends Controller
         $concepto = $validated['concepto'] === 'prima' ? 'Prima' : 'Intereses de cesantías';
 
         return redirect()->route('nomina.nominas.show', $liquidacion)
-            ->with('success', $concepto.' llevada a la nómina de '.$liquidacion->nombreDelMes().' para '.$aplicados.' empleado(s).');
-    }
-
-    /**
-     * @return Collection<int, LiquidacionNomina>
-     */
-    private function nominasBorrador(): Collection
-    {
-        return LiquidacionNomina::query()->where('estado', LiquidacionNomina::ESTADO_BORRADOR)->orderByDesc('anio')->orderByDesc('mes')->get();
+            ->with('success', $concepto.' llevada a la '.mb_strtolower($liquidacion->titulo()).' (No. '.$liquidacion->id.') para '.$aplicados.' empleado(s).');
     }
 }

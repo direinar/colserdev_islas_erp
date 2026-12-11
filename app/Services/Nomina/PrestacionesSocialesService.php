@@ -93,7 +93,7 @@ class PrestacionesSocialesService
 
         return [
             'empleado' => $filas->first()->empleado,
-            'meses' => $filas->count(),
+            'meses' => $filas->filter(fn (LiquidacionNominaEmpleado $fila): bool => $fila->liquidacion->esMensual())->count(),
             'sueldo' => $sueldo,
             'sobresueldos' => $sobresueldos,
             'auxilio' => $auxilio,
@@ -131,9 +131,11 @@ class PrestacionesSocialesService
     /**
      * Prima de servicios del semestre (hoja LIQUIDADOR, bloque PRIMA SEMESTRAL):
      * promedio de los ingresos del semestre × días trabajados en el semestre / 360.
+     * En término fijo las renovaciones no liquidan prestaciones: los días van desde el ingreso
+     * (primer contrato), salvo que la ficha diga hasta cuándo se liquidaron las prestaciones.
      *
-     * @return list<array{empleado: Empleado, fecha_ingreso: ?CarbonInterface, dias: int, meses: array<int, float>, total: float,
-     *     promedio: float, prima: float, sin_historial: bool, ya_pagada: float}>
+     * @return list<array{empleado: Empleado, fecha_ingreso: ?CarbonInterface, prestaciones_desde: CarbonImmutable, termino_fijo: bool, dias: int,
+     *     meses: array<int, float>, total: float, promedio: float, prima: float, sin_historial: bool, ya_pagada: float, pendiente: float}>
      */
     public function primaSemestral(int $anio, int $semestre): array
     {
@@ -146,20 +148,26 @@ class PrestacionesSocialesService
 
         return $this->empleadosVinculados($inicio, $fin)
             ->map(function (Empleado $empleado) use ($inicio, $fin, $ingresos, $pagada): array {
-                $dias = min(180, $this->dias360($this->desde($empleado, $inicio), $this->hasta($empleado, $fin)));
+                $desde = $this->desde($empleado, $inicio);
+                $dias = min(180, $this->dias360($desde, $this->hasta($empleado, $fin)));
                 $meses = $ingresos[$empleado->id] ?? [];
                 $promedio = $this->promedio($meses, $empleado, $fin);
+                $prima = round($promedio * $dias / 360);
+                $yaPagada = (float) ($pagada[$empleado->id] ?? 0);
 
                 return [
                     'empleado' => $empleado,
                     'fecha_ingreso' => $empleado->fecha_ingreso,
+                    'prestaciones_desde' => $desde,
+                    'termino_fijo' => $empleado->tipo_contrato === 'fijo',
                     'dias' => $dias,
                     'meses' => $meses,
                     'total' => array_sum($meses),
                     'promedio' => $promedio,
-                    'prima' => round($promedio * $dias / 360),
+                    'prima' => $prima,
                     'sin_historial' => $meses === [],
-                    'ya_pagada' => (float) ($pagada[$empleado->id] ?? 0),
+                    'ya_pagada' => $yaPagada,
+                    'pendiente' => max($prima - $yaPagada, 0.0),
                 ];
             })
             ->values()
@@ -167,26 +175,28 @@ class PrestacionesSocialesService
     }
 
     /**
-     * Consolidación de prestaciones al 31 de diciembre (hoja CONSOLIDACION PRESTAC).
+     * Consolidación de prestaciones al 31 de diciembre (hoja CONSOLIDACION PRESTAC). Las prestaciones
+     * no tienen descuentos de salud ni pensión. Vacaciones: solo los días que se deben según el libro de
+     * vacaciones (causados menos disfrutados y pagados en dinero) × sueldo básico ÷ 30. Prima: solo la
+     * del segundo semestre que no se ha pagado.
      *
      * @return list<array{empleado: Empleado, dias: int, meses: array<int, float>, total: float, promedio: float,
-     *     cesantias: float, intereses: float, vacaciones: float, prima_pagada: float, vacaciones_pagadas: float,
-     *     salud: float, pension: float, sin_historial: bool}>
+     *     cesantias: float, intereses: float, dias_vacaciones: float, vacaciones: float, prima_pendiente: float, sin_historial: bool}>
      */
     public function consolidacion(int $anio): array
     {
         $inicio = CarbonImmutable::create($anio, 1, 1);
         $fin = CarbonImmutable::create($anio, 12, 31);
         $ingresos = $this->ingresosPorMes($anio);
-        $filas = $this->filasAprobadas($anio)->groupBy('empleado_id');
+        $primas = collect($this->primaSemestral($anio, 2))->mapWithKeys(fn (array $fila): array => [$fila['empleado']->id => $fila['pendiente']]);
 
         return $this->empleadosVinculados($inicio, $fin)
-            ->map(function (Empleado $empleado) use ($inicio, $fin, $ingresos, $filas): array {
+            ->map(function (Empleado $empleado) use ($inicio, $fin, $ingresos, $primas): array {
                 $dias = min(360, $this->dias360($this->desde($empleado, $inicio), $this->hasta($empleado, $fin)));
                 $meses = $ingresos[$empleado->id] ?? [];
                 $promedio = $this->promedio($meses, $empleado, $fin);
                 $cesantias = round($promedio * $dias / 360);
-                $delEmpleado = $filas->get($empleado->id, collect());
+                $diasVacaciones = max($this->controlVacaciones($empleado, $fin)['saldo'], 0.0);
 
                 return [
                     'empleado' => $empleado,
@@ -196,11 +206,9 @@ class PrestacionesSocialesService
                     'promedio' => $promedio,
                     'cesantias' => $cesantias,
                     'intereses' => round($cesantias * 0.12 * $dias / 360),
-                    'vacaciones' => round($promedio * $dias / 720),
-                    'prima_pagada' => (float) $delEmpleado->sum('prima'),
-                    'vacaciones_pagadas' => (float) $delEmpleado->sum('vacaciones'),
-                    'salud' => (float) $delEmpleado->sum('salud'),
-                    'pension' => (float) $delEmpleado->sum('pension'),
+                    'dias_vacaciones' => $diasVacaciones,
+                    'vacaciones' => round((float) $empleado->salario_basico / 30 * $diasVacaciones),
+                    'prima_pendiente' => (float) ($primas[$empleado->id] ?? 0),
                     'sin_historial' => $meses === [],
                 ];
             })
@@ -333,9 +341,17 @@ class PrestacionesSocialesService
             ->get();
     }
 
-    private function desde(Empleado $empleado, CarbonImmutable $inicio): CarbonImmutable
+    /**
+     * Desde cuándo se causan las prestaciones en el periodo: el ingreso (en término fijo, el del primer
+     * contrato) o el día siguiente a la última liquidación de prestaciones, si la hubo al renovar.
+     */
+    public function desde(Empleado $empleado, CarbonImmutable $inicio): CarbonImmutable
     {
-        return $empleado->fecha_ingreso ? CarbonImmutable::parse($empleado->fecha_ingreso)->max($inicio) : $inicio;
+        $desde = $empleado->fecha_ingreso ? CarbonImmutable::parse($empleado->fecha_ingreso)->max($inicio) : $inicio;
+
+        return $empleado->prestaciones_liquidadas_hasta
+            ? $desde->max(CarbonImmutable::parse($empleado->prestaciones_liquidadas_hasta)->addDay())
+            : $desde;
     }
 
     private function hasta(Empleado $empleado, CarbonImmutable $fin): CarbonImmutable
