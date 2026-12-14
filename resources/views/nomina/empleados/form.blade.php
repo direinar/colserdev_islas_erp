@@ -53,10 +53,10 @@
             <input id="campo-cargo" type="text" name="cargo" class="form-control" value="{{ old('cargo', $empleado?->cargo) }}" required>
         </div>
         <div class="col-md-4 mb-3">
-            <label for="campo-fecha_ingreso" class="form-label">Fecha de ingreso</label>
+            <label for="campo-fecha_ingreso" class="form-label">Fecha inicial de ingreso</label>
             <input id="campo-fecha_ingreso" type="date" name="fecha_ingreso" class="form-control"
                 value="{{ old('fecha_ingreso', $empleado?->fecha_ingreso?->toDateString()) }}" required>
-            <div class="form-text">En término fijo, la del primer contrato (las renovaciones no la cambian).</div>
+            <div class="form-text">Cuando entró a la empresa (primer contrato). Las renovaciones no la cambian: con ella se cuentan el semestre y el año de las prestaciones.</div>
         </div>
         <div class="col-md-4 mb-3">
             <label for="campo-salario_basico" class="form-label">Sueldo básico mensual</label>
@@ -73,6 +73,12 @@
                     <option value="{{ $valor }}" @selected(old('tipo_contrato', $empleado?->tipo_contrato ?? 'indefinido') === $valor)>{{ $etiqueta }}</option>
                 @endforeach
             </select>
+        </div>
+        <div class="col-md-4 mb-3">
+            <label for="campo-fecha_ultima_renovacion" class="form-label">Última renovación</label>
+            <input id="campo-fecha_ultima_renovacion" type="date" name="fecha_ultima_renovacion" class="form-control"
+                value="{{ old('fecha_ultima_renovacion', $empleado?->fecha_ultima_renovacion?->toDateString()) }}">
+            <div class="form-text">Renovación del contrato sin liquidar prestaciones. Solo controla los vencimientos; no cambia el tiempo para liquidar prestaciones.</div>
         </div>
         <div class="col-md-4 mb-3">
             <label for="campo-fecha_vencimiento_contrato" class="form-label">Vencimiento del contrato</label>

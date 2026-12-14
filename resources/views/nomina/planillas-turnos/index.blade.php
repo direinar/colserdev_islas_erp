@@ -76,14 +76,20 @@
                                     @endunless
                                     <a href="{{ route('nomina.planillas-turnos.show', $planilla) }}" class="btn btn-action view">Turnos</a>
                                     <a href="{{ route('nomina.planillas-turnos.liquidacion', $planilla) }}" class="btn btn-action view">Recargos</a>
-                                    @unless ($planilla->estaCerrada())
-                                        <form method="POST" action="{{ route('nomina.planillas-turnos.destroy', $planilla) }}"
-                                            onsubmit="return confirm('¿Eliminar la planilla y todos sus turnos?');">
+                                    @if ($planilla->estaCerrada())
+                                        <form method="POST" action="{{ route('nomina.planillas-turnos.reabrir', $planilla) }}"
+                                            onsubmit="return confirm('¿Reabrir la planilla cerrada para modificar los turnos?');">
                                             @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-action delete">Eliminar</button>
+                                            @method('PATCH')
+                                            <button type="submit" class="btn btn-action edit">Reabrir</button>
                                         </form>
-                                    @endunless
+                                    @endif
+                                    <form method="POST" action="{{ route('nomina.planillas-turnos.destroy', $planilla) }}"
+                                        onsubmit="return confirm('¿Anular la planilla de {{ $planilla->nombreDelMes() }}? Se eliminan todos sus turnos.');">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-action delete">Anular</button>
+                                    </form>
                                 </div>
                             </td>
                         </tr>

@@ -59,3 +59,13 @@ test('muestra el listado, la ficha y el formulario de edicion de la vigencia', f
     $this->actingAs($admin)->get(route('nomina.parametros-liquidacion.show', $parametro))->assertOk()->assertSee('$ 7.959');
     $this->actingAs($admin)->get(route('nomina.parametros-liquidacion.edit', $parametro))->assertOk()->assertSee('value="2.436"', false);
 });
+
+test('muestra como informacion el valor de la hora con recargo nocturno y dominical', function () {
+    $admin = User::factory()->create(['role' => User::ROLE_ADMINISTRADOR]);
+    $parametro = ParametroLiquidacion::factory()->create(['vigente_desde' => now()->startOfYear()->toDateString()]);
+
+    $this->actingAs($admin)->get(route('nomina.parametros-liquidacion.index'))->assertOk()
+        ->assertSee('Vr hora recargo nocturno')->assertSee('$ 2.786')->assertSee('$ 6.367');
+    $this->actingAs($admin)->get(route('nomina.parametros-liquidacion.edit', $parametro))->assertOk()
+        ->assertSeeInOrder(['Vr hora con recargo nocturno', '$ 2.786', 'Vr hora con recargo dominical y festivo', '$ 6.367']);
+});

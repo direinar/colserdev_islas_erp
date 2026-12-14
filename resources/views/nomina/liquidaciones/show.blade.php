@@ -6,7 +6,7 @@
     $dinero = fn (float $valor): string => '$ '.number_format($valor, 0, ',', '.');
     $valorOVacio = fn (float $valor): string => round($valor, 2) == 0.0 ? '' : number_format($valor, 0, ',', '.');
     $numero = fn (float $valor): string => rtrim(rtrim(number_format($valor, 2, ',', '.'), '0'), ',');
-    $editable = ! $liquidacion->estaAprobada();
+    $editable = $liquidacion->esEditable();
     $filas = $liquidacion->empleados;
     $parametros = $liquidacion->parametros;
     $porcentaje = fn (?string $valor): string => rtrim(rtrim(number_format((float) $valor, 3, ',', '.'), '0'), ',').'%';
@@ -54,7 +54,7 @@
 @section('content')
     @include('nomina.partials.estilos')
 
-    <x-page-header :title="($liquidacion->esMensual() ? 'Nómina · ' : 'Nómina de prestaciones sociales · ').$liquidacion->nombreDelMes()" icon="cash-coin"
+    <x-page-header :title="($liquidacion->esMensual() ? 'Nómina · '.$liquidacion->nombreDelMes() : \Illuminate\Support\Str::ucfirst(mb_strtolower($liquidacion->titulo())))" icon="cash-coin"
         :subtitle="$liquidacion->titulo().' · No. '.$liquidacion->id.' · Parámetros: '.($parametros?->descripcion ?? 'sin vigencia').' · Hora ordinaria $'.number_format($parametros?->valorHoraOrdinaria() ?? 0, 0, ',', '.').' · Auxilio de transporte $'.number_format((float) $parametros?->auxilio_transporte, 0, ',', '.')">
         <button type="button" class="btn btn-outline-light btn-sm" onclick="window.print()"><i class="bi bi-printer" aria-hidden="true"></i> Imprimir</button>
     </x-page-header>
@@ -68,12 +68,17 @@
     @include('nomina.partials.errores-formulario')
 
     <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAprobada() ? 'CERRADA' : 'ABIERTA' }}</span>
-        @if ($liquidacion->estaAprobada())
-            <span class="small text-muted">Cerrada por {{ $liquidacion->aprobada_por }} el {{ $liquidacion->aprobada_at?->format('d/m/Y H:i') }}. Para corregirla use «Reabrir».</span>
+        <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAnulada() ? 'ANULADA' : ($liquidacion->estaAprobada() ? 'CERRADA' : 'ABIERTA') }}</span>
+        @if ($liquidacion->estaAnulada())
+            <span class="small text-danger">Anulada por {{ $liquidacion->anulada_por }} el {{ $liquidacion->anulada_at?->format('d/m/Y H:i') }}: {{ $liquidacion->motivo_anulacion }}.
+                No cuenta para los acumulados, las prestaciones ni los certificados.</span>
+        @elseif ($liquidacion->estaAprobada())
+            <span class="small text-muted">Cerrada por {{ $liquidacion->aprobada_por }} el {{ $liquidacion->aprobada_at?->format('d/m/Y H:i') }}.
+                Para corregirla use «Reabrir» (vuelve a quedar abierta, se corrige y se cierra de nuevo); para dejarla sin efecto, «Anular».
+                La forma de pago se puede cambiar sin reabrirla.</span>
         @else
             <span class="small text-muted">Cómo se cierra: 1) digite las novedades y «Guardar y calcular»; 2) revise los avisos, la forma de pago y los comprobantes; 3) «Cerrar nómina».
-                Al cerrarla queda fija, {{ $liquidacion->esMensual() ? 'cierra la planilla de turnos del mes y ' : '' }}alimenta los acumulados, las prestaciones y los certificados.</span>
+                Al cerrarla queda fija, {{ $liquidacion->cierraLaPlanilla() ? 'cierra la planilla de turnos del mes y ' : '' }}alimenta los acumulados, las prestaciones y los certificados.</span>
         @endif
     </div>
 
@@ -115,14 +120,23 @@
                 @method('PATCH')
                 <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-lock" aria-hidden="true"></i> Cerrar nómina</button>
             </form>
-        @else
+        @elseif ($liquidacion->estaAprobada())
             <form method="POST" action="{{ route('nomina.nominas.reabrir', $liquidacion) }}" class="d-inline" data-sin-aviso
-                onsubmit="return confirm('¿Reabrir la nómina para modificarla?');">
+                onsubmit="return confirm('¿Reabrir la nómina para corregirla? Dejará de contar en los acumulados hasta que la cierre de nuevo.');">
                 @csrf
                 @method('PATCH')
-                <button type="submit" class="btn btn-sm btn-outline-warning"><i class="bi bi-unlock" aria-hidden="true"></i> Reabrir</button>
+                <button type="submit" class="btn btn-sm btn-outline-warning"><i class="bi bi-unlock" aria-hidden="true"></i> Reabrir para corregir</button>
             </form>
         @endif
+        @unless ($liquidacion->estaAnulada())
+            <form method="POST" action="{{ route('nomina.nominas.anular', $liquidacion) }}" class="d-inline" data-sin-aviso id="form-anular-nomina"
+                onsubmit="const motivo = prompt('Motivo de la anulación de la {{ mb_strtolower($liquidacion->titulo()) }}:'); if (! motivo) { return false; } this.motivo_anulacion.value = motivo; return true;">
+                @csrf
+                @method('PATCH')
+                <input type="hidden" name="motivo_anulacion">
+                <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-x-octagon" aria-hidden="true"></i> Anular nómina</button>
+            </form>
+        @endunless
     </div>
 
     <ul class="nav nav-tabs nm-tabs mb-3" role="tablist">
@@ -346,6 +360,12 @@
                     </table>
                 </div>
                 <div class="col-lg-6">
+                    @unless ($liquidacion->estaAnulada())
+                        <form method="POST" action="{{ route('nomina.nominas.medios-pago', $liquidacion) }}" id="form-medios-pago">
+                            @csrf
+                            @method('PATCH')
+                        </form>
+                    @endunless
                     <table class="table table-bordered table-sm nm-tabla">
                         <thead class="table-light">
                             <tr><th>EMPLEADO</th><th>MEDIO</th><th>CUENTA</th><th class="num">NETO</th></tr>
@@ -354,14 +374,27 @@
                             @foreach ($filas->sortBy('medio_pago') as $fila)
                                 <tr>
                                     <td>{{ $fila->empleado->nombre_completo }}</td>
-                                    <td>{{ $fila->medio_pago }}</td>
+                                    <td>
+                                        @if ($liquidacion->estaAnulada())
+                                            {{ $fila->medio_pago }}
+                                        @else
+                                            <select class="form-select form-select-sm" name="medios[{{ $fila->id }}]" form="form-medios-pago" aria-label="Medio de pago de {{ $fila->empleado->nombre_completo }}">
+                                                @foreach (collect($mediosPago)->push($fila->medio_pago)->filter()->unique() as $medio)
+                                                    <option value="{{ $medio }}" @selected($fila->medio_pago === $medio)>{{ $medio }}</option>
+                                                @endforeach
+                                            </select>
+                                        @endif
+                                    </td>
                                     <td class="small">{{ $fila->medio_pago === 'Efectivo' ? '' : trim(($fila->empleado->tipo_cuenta ? ucfirst($fila->empleado->tipo_cuenta).' ' : '').$fila->empleado->numero_cuenta) }}</td>
                                     <td class="num">{{ $dinero($fila->neto_pagar) }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
                     </table>
-                    <p class="small text-muted">El medio de pago de cada empleado se cambia en la pestaña Novedades. Por defecto es el banco de su ficha.</p>
+                    @unless ($liquidacion->estaAnulada())
+                        <button type="submit" form="form-medios-pago" class="btn btn-sm btn-primary mb-2"><i class="bi bi-save" aria-hidden="true"></i> Guardar formas de pago</button>
+                    @endunless
+                    <p class="small text-muted">Por defecto el medio de pago es el banco de la ficha del empleado. Se puede cambiar aquí aunque la nómina esté cerrada (cambios esporádicos): no cambia los valores, solo el comprobante contable (efectivo y bancos).</p>
                 </div>
             </div>
         </div>
@@ -390,7 +423,7 @@
         {{-- COMPROBANTES CONTABLES --}}
         <div class="tab-pane fade" id="panel-contable" role="tabpanel" aria-labelledby="pestana-contable">
             @foreach ($comprobantes as $comprobante)
-                @include('nomina.partials.comprobante', ['comprobante' => $comprobante])
+                @include('nomina.partials.comprobante', ['comprobante' => $comprobante, 'editable' => ! $liquidacion->estaAnulada()])
             @endforeach
         </div>
 

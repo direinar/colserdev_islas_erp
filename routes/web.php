@@ -428,6 +428,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::delete('nominas/{nomina}/empleados/{fila}', [LiquidacionNominaController::class, 'quitarEmpleado'])->name('nominas.quitar-empleado');
             Route::patch('nominas/{nomina}/aprobar', [LiquidacionNominaController::class, 'aprobar'])->name('nominas.aprobar');
             Route::patch('nominas/{nomina}/reabrir', [LiquidacionNominaController::class, 'reabrir'])->name('nominas.reabrir');
+            Route::patch('nominas/{nomina}/anular', [LiquidacionNominaController::class, 'anular'])->name('nominas.anular');
+            Route::patch('nominas/{nomina}/medios-pago', [LiquidacionNominaController::class, 'mediosPago'])->name('nominas.medios-pago');
             Route::get('nominas/{nomina}/desprendibles', [LiquidacionNominaController::class, 'desprendibles'])->name('nominas.desprendibles');
             Route::get('nominas/{nomina}/desprendibles/pdf', [LiquidacionNominaController::class, 'desprendiblesPdf'])->name('nominas.desprendibles.pdf');
             Route::resource('nominas', LiquidacionNominaController::class)->only(['index', 'store', 'show', 'update', 'destroy']);

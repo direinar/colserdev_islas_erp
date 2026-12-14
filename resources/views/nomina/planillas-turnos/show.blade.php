@@ -10,9 +10,16 @@
         <x-page-header :title="'Planilla de turnos · '.$planilla->nombreDelMes()" icon="calendar-week"
             subtitle="Horarios de trabajo del mes, sin liquidación de recargos.">
             <button type="button" class="btn btn-light" onclick="window.print()">Imprimir</button>
-            @unless ($planilla->estaCerrada())
+            @if ($planilla->estaCerrada())
+                <form method="POST" action="{{ route('nomina.planillas-turnos.reabrir', $planilla) }}" class="d-inline"
+                    onsubmit="return confirm('¿Reabrir la planilla cerrada para modificar los turnos?');">
+                    @csrf
+                    @method('PATCH')
+                    <button type="submit" class="btn btn-light">Reabrir para modificar</button>
+                </form>
+            @else
                 <a href="{{ route('nomina.planillas-turnos.edit', $planilla) }}" class="btn btn-light">Programar</a>
-            @endunless
+            @endif
             <a href="{{ route('nomina.planillas-turnos.liquidacion', $planilla) }}" class="btn btn-light">Recargos</a>
             <a href="{{ route('nomina.planillas-turnos.index') }}" class="btn btn-light">Volver</a>
         </x-page-header>

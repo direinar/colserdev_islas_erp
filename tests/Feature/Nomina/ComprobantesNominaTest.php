@@ -2,11 +2,16 @@
 
 use App\Models\Banco;
 use App\Models\Nomina\ComprobanteNomina;
+use App\Models\Nomina\CuentaContableNomina;
 use App\Models\Nomina\Empleado;
 use App\Models\Nomina\LiquidacionNomina;
 use App\Models\Nomina\ParametroLiquidacion;
 use App\Models\Nomina\PlanillaTurno;
+use App\Models\Nomina\Turno;
 use App\Models\User;
+use App\Services\Nomina\ComprobantesNominaService;
+use App\Services\Nomina\PlanillaTurnosService;
+use App\Services\Nomina\PrestacionesSocialesService;
 
 beforeEach(function () {
     $this->admin = User::factory()->create(['role' => User::ROLE_ADMINISTRADOR, 'name' => 'GERMAN ADMIN']);
@@ -68,7 +73,7 @@ test('comprobante de aportes parafiscales por entidad, ajustable al PILA, e info
     // Se ajusta la ARL a lo liquidado en el PILA y se elige el banco: el banco cuadra el comprobante.
     $arl = $lineas->firstWhere('clave', 'aporte_riesgos|SURA');
     $this->actingAs($this->admin)->post(route('nomina.comprobantes.guardar', ['parafiscales', $liquidacion->id]), [
-        'banco_id' => $banco->id,
+        'pagos' => [['medio' => (string) $banco->id]],
         'lineas' => [['clave' => 'aporte_riesgos|SURA', 'debito' => $arl['debito'] + 100, 'credito' => 0]],
     ])->assertSessionHasNoErrors()->assertSessionHas('success');
 
@@ -104,4 +109,104 @@ test('el comprobante de nomina lleva el neto por forma de pago y la provision ge
         ->and($comprobantes['nomina']['debito'])->toBe($comprobantes['nomina']['credito'])
         ->and($provision->firstWhere('clave', 'provision_gasto'))->toMatchArray(['cuenta' => '510599', 'debito' => round($totalProvisiones), 'tercero' => 'GENERAL'])
         ->and($provision->firstWhere('clave', 'provision_pasivo'))->toMatchArray(['cuenta' => '261025', 'credito' => round($totalProvisiones)]);
+});
+
+test('el mes se puede liquidar por quincenas con los recargos de cada quincena', function () {
+    $turno = Turno::factory()->create(['hora_inicio' => '22:00', 'hora_fin' => '06:00']);
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+    $rosa = Empleado::query()->where('nombre_corto', 'ROSA')->sole();
+    app(PlanillaTurnosService::class)->guardar($planilla, [$rosa->id => ['2026-11-03' => $turno->id, '2026-11-20' => [$turno->id], '2026-11-21' => $turno->id]]);
+
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11, 'tipo' => 'quincena', 'quincena' => 1])->assertSessionHasNoErrors();
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11, 'tipo' => 'quincena', 'quincena' => 2])->assertSessionHasNoErrors();
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11, 'tipo' => 'quincena', 'quincena' => 2])
+        ->assertSessionHasErrors(['mes' => 'Ya existe la nómina de esa quincena.']);
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11])
+        ->assertSessionHasErrors(['mes' => 'Ese mes ya se liquida por quincenas.']);
+
+    [$primera, $segunda] = LiquidacionNomina::query()->orderBy('quincena')->get()->all();
+    $filaPrimera = $primera->empleados()->where('empleado_id', $rosa->id)->sole();
+    $filaSegunda = $segunda->empleados()->where('empleado_id', $rosa->id)->sole();
+
+    expect($primera->titulo())->toBe('NÓMINA DE LA PRIMERA QUINCENA DE NOVIEMBRE 2026')
+        ->and($filaPrimera->dias_trabajados)->toBe(15)
+        ->and($filaSegunda->dias_trabajados)->toBe(15)
+        ->and($filaPrimera->horas_nocturnas)->toBe(8.0)
+        ->and($filaSegunda->horas_nocturnas)->toBe(16.0)
+        ->and(array_keys($this->actingAs($this->admin)->get(route('nomina.nominas.show', $primera))->assertOk()->viewData('comprobantes')))->toBe(['nomina', 'parafiscales', 'provision']);
+
+    // La primera quincena no cierra la planilla; la segunda sí.
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.aprobar', $primera))->assertSessionHas('success');
+    expect($planilla->fresh()->estaCerrada())->toBeFalse();
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.aprobar', $segunda))->assertSessionHas('success');
+    expect($planilla->fresh()->estaCerrada())->toBeTrue()
+        ->and(app(PrestacionesSocialesService::class)->acumulados(2026)[0]['meses'])->toBe(1);
+});
+
+test('una nomina se reabre para corregirla o se anula y deja de contar', function () {
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11]);
+    $liquidacion = LiquidacionNomina::sole();
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.aprobar', $liquidacion));
+
+    $this->actingAs($this->admin)->get(route('nomina.nominas.show', $liquidacion))->assertOk()
+        ->assertSee('Reabrir para corregir')->assertSee('Anular nómina');
+    expect(app(PrestacionesSocialesService::class)->acumulados(2026))->toHaveCount(2);
+
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.anular', $liquidacion), [])->assertSessionHasErrors('motivo_anulacion');
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.anular', $liquidacion), ['motivo_anulacion' => 'Se liquidó con el sueldo errado'])
+        ->assertSessionHas('success');
+
+    $anulada = $liquidacion->fresh();
+    expect($anulada->estaAnulada())->toBeTrue()
+        ->and($anulada->anulada_por)->toBe('GERMAN ADMIN')
+        ->and(app(PrestacionesSocialesService::class)->acumulados(2026))->toBe([]);
+
+    // Anulada no se modifica ni se reabre, y deja crear de nuevo la nómina del mes.
+    $this->actingAs($this->admin)->put(route('nomina.nominas.update', $anulada), ['filas' => []])->assertSessionHas('error', 'La nómina está anulada: no se puede modificar.');
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.reabrir', $anulada))->assertSessionHas('error');
+    $this->actingAs($this->admin)->get(route('nomina.nominas.show', $anulada))->assertOk()->assertSee('ANULADA')->assertSee('Se liquidó con el sueldo errado');
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11])->assertSessionHasNoErrors();
+    expect(LiquidacionNomina::query()->count())->toBe(2);
+});
+
+test('la forma de pago se cambia con la nomina cerrada y cambia el comprobante', function () {
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11]);
+    $liquidacion = LiquidacionNomina::sole();
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.aprobar', $liquidacion));
+    $maria = $liquidacion->empleados()->whereRelation('empleado', 'nombre_corto', 'MARIA')->sole();
+
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.medios-pago', $liquidacion), ['medios' => [$maria->id => 'Efectivo']])
+        ->assertSessionHas('success');
+
+    $comprobante = $this->actingAs($this->admin)->get(route('nomina.nominas.show', $liquidacion))->assertOk()->viewData('comprobantes')['nomina'];
+    expect($maria->fresh()->medio_pago)->toBe('Efectivo')
+        ->and($liquidacion->fresh()->estaAprobada())->toBeTrue()
+        ->and(collect($comprobante['lineas'])->firstWhere('clave', 'neto_efectivo')['credito'])->toBe((float) $maria->neto_pagar);
+});
+
+test('el neto del comprobante se paga con varios bancos, varios pagos del mismo banco y efectivo', function () {
+    CuentaContableNomina::query()->where('concepto', 'efectivo')->update(['cuenta' => '11050501']);
+    $davivienda = Banco::query()->create(['name' => 'Davivienda', 'cuenta_contable' => '11100501']);
+    $bbva = Banco::query()->create(['name' => 'BBVA', 'cuenta_contable' => '11100502']);
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11]);
+    $liquidacion = LiquidacionNomina::sole();
+    $total = (float) collect(app(ComprobantesNominaService::class)->generar('parafiscales', $liquidacion)['lineas'])->firstWhere('clave', 'banco')['credito'];
+
+    $this->actingAs($this->admin)->post(route('nomina.comprobantes.guardar', ['parafiscales', $liquidacion->id]), [
+        'pagos' => [['medio' => (string) $davivienda->id, 'valor' => 100000], ['medio' => (string) $davivienda->id, 'valor' => 50000], ['medio' => 'efectivo', 'valor' => 20000], ['medio' => (string) $bbva->id, 'valor' => '']],
+    ])->assertSessionHasNoErrors();
+
+    $comprobante = app(ComprobantesNominaService::class)->generar('parafiscales', $liquidacion);
+    $pagos = collect($comprobante['lineas'])->filter(fn (array $linea): bool => $linea['banco'])->values();
+    expect($pagos->map(fn (array $linea): array => [$linea['cuenta'], $linea['tercero'], $linea['credito']])->all())->toBe([
+        ['11100501', 'DAVIVIENDA', 100000.0],
+        ['11100501', 'DAVIVIENDA', 50000.0],
+        ['11050501', 'GENERAL', 20000.0],
+        ['11100502', 'BBVA', $total - 170000],
+    ])->and($comprobante['debito'])->toBe($comprobante['credito']);
+
+    // Solo un pago puede ir sin valor (el que lleva el resto).
+    $this->actingAs($this->admin)->post(route('nomina.comprobantes.guardar', ['parafiscales', $liquidacion->id]), [
+        'pagos' => [['medio' => (string) $davivienda->id, 'valor' => ''], ['medio' => (string) $bbva->id, 'valor' => '']],
+    ])->assertSessionHasErrors('pagos');
 });

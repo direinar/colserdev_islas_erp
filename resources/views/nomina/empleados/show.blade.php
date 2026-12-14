@@ -56,8 +56,10 @@
                     <div class="card-header fw-semibold">Contrato y salario</div>
                     <div class="card-body">
                         <dl class="row mb-0">
-                            <dt class="col-sm-5">Fecha de ingreso</dt>
+                            <dt class="col-sm-5">Fecha inicial de ingreso</dt>
                             <dd class="col-sm-7">{{ $empleado->fecha_ingreso->format('d/m/Y') }}</dd>
+                            <dt class="col-sm-5">Última renovación</dt>
+                            <dd class="col-sm-7">{{ $empleado->fecha_ultima_renovacion?->format('d/m/Y') ?? '—' }}</dd>
                             <dt class="col-sm-5">Tipo de contrato</dt>
                             <dd class="col-sm-7">{{ App\Models\Nomina\Empleado::tiposContrato()[$empleado->tipo_contrato] ?? $empleado->tipo_contrato }}</dd>
                             <dt class="col-sm-5">Vencimiento</dt>

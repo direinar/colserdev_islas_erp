@@ -30,6 +30,13 @@
                         @endforeach
                     </select>
                 </div>
+                <div class="col-sm-4 col-md-2" id="bloque-quincena">
+                    <label for="campo-quincena" class="form-label">Quincena</label>
+                    <select id="campo-quincena" name="quincena" class="form-select">
+                        <option value="1" @selected((int) old('quincena', 1) === 1)>Primera (1 al 15)</option>
+                        <option value="2" @selected((int) old('quincena') === 2)>Segunda (16 a fin de mes)</option>
+                    </select>
+                </div>
                 <div class="col-sm-4 col-md-2">
                     <label for="campo-mes" class="form-label">Mes</label>
                     <select id="campo-mes" name="mes" class="form-select" required>
@@ -45,12 +52,17 @@
                     <input id="campo-anio" type="number" name="anio" class="form-control" min="2020" max="2100"
                         value="{{ old('anio', $siguiente->year) }}" required>
                 </div>
+                <div class="col-sm-12 col-md-3" id="bloque-descripcion">
+                    <label for="campo-descripcion" class="form-label">Descripción (opcional)</label>
+                    <input id="campo-descripcion" type="text" name="descripcion" class="form-control" maxlength="150" value="{{ old('descripcion') }}" placeholder="Ej.: Pago de intereses a las cesantías">
+                </div>
                 <div class="col-sm-5 col-md-2">
                     <button type="submit" class="btn btn-primary w-100"><i class="bi bi-plus-circle" aria-hidden="true"></i> Crear nómina</button>
                 </div>
                 <div class="col-md-3 small text-muted">
                     <strong>Del mes:</strong> empleados vinculados con 30 días (o proporcionales) y recargos de la planilla de turnos.
-                    <strong>De prestaciones:</strong> nómina adicional del mes para pagar prima, cesantías o intereses; también se crea desde Prima semestral.
+                    <strong>De quincena:</strong> el mes se paga en dos nóminas de 15 días (no junto con la del mes); los recargos salen de los turnos de cada quincena.
+                    <strong>De prestaciones:</strong> nóminas adicionales para pagar prima, cesantías o intereses (puede haber varias en el mes); también se crea desde Prima semestral.
                 </div>
             </form>
         </div>
@@ -73,10 +85,16 @@
                 @forelse ($liquidaciones as $liquidacion)
                     <tr>
                         <td class="fw-semibold"><a href="{{ route('nomina.nominas.show', $liquidacion) }}">{{ $liquidacion->nombreDelMes() }}</a></td>
-                        <td>{{ \App\Models\Nomina\LiquidacionNomina::TIPOS[$liquidacion->tipo] ?? $liquidacion->tipo }} <span class="small text-muted">No. {{ $liquidacion->id }}</span></td>
+                        <td>{{ $liquidacion->esQuincena() ? ($liquidacion->quincena === 2 ? 'Segunda' : 'Primera').' quincena' : (\App\Models\Nomina\LiquidacionNomina::TIPOS[$liquidacion->tipo] ?? $liquidacion->tipo) }} <span class="small text-muted">No. {{ $liquidacion->id }}</span>
+                            @if ($liquidacion->descripcion)
+                                <div class="small text-muted">{{ $liquidacion->descripcion }}</div>
+                            @endif
+                        </td>
                         <td>
-                            <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAprobada() ? 'Cerrada' : 'Abierta' }}</span>
-                            @if ($liquidacion->aprobada_por)
+                            <span class="nm-estado {{ $liquidacion->estado }}">{{ $liquidacion->estaAnulada() ? 'Anulada' : ($liquidacion->estaAprobada() ? 'Cerrada' : 'Abierta') }}</span>
+                            @if ($liquidacion->estaAnulada())
+                                <div class="small text-muted">{{ $liquidacion->anulada_por }} · {{ $liquidacion->anulada_at?->format('d/m/Y') }}</div>
+                            @elseif ($liquidacion->aprobada_por)
                                 <div class="small text-muted">{{ $liquidacion->aprobada_por }} · {{ $liquidacion->aprobada_at?->format('d/m/Y') }}</div>
                             @endif
                         </td>
@@ -85,8 +103,8 @@
                         <td class="text-end">{{ $dinero((float) $liquidacion->costo_total) }}</td>
                         <td class="text-end text-nowrap">
                             <a href="{{ route('nomina.nominas.show', $liquidacion) }}" class="btn btn-sm btn-primary">
-                                <i class="bi bi-{{ $liquidacion->estaAprobada() ? 'eye' : 'pencil-square' }}" aria-hidden="true"></i>
-                                {{ $liquidacion->estaAprobada() ? 'Ver' : 'Liquidar' }}
+                                <i class="bi bi-{{ $liquidacion->esEditable() ? 'pencil-square' : 'eye' }}" aria-hidden="true"></i>
+                                {{ $liquidacion->esEditable() ? 'Liquidar' : 'Ver' }}
                             </a>
                             <a href="{{ route('nomina.nominas.desprendibles', $liquidacion) }}" class="btn btn-sm btn-outline-secondary" target="_blank">
                                 <i class="bi bi-receipt" aria-hidden="true"></i> Desprendibles
@@ -101,4 +119,15 @@
             </tbody>
         </table>
     </div>
+    <script>
+        (() => {
+            const tipo = document.getElementById('campo-tipo');
+            const mostrar = () => {
+                document.getElementById('bloque-quincena').classList.toggle('d-none', tipo.value !== 'quincena');
+                document.getElementById('bloque-descripcion').classList.toggle('d-none', tipo.value !== 'prestaciones');
+            };
+            tipo.addEventListener('change', mostrar);
+            mostrar();
+        })();
+    </script>
 @endsection

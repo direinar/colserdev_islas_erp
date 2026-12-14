@@ -71,7 +71,7 @@
                     <td>
                         <div class="titulo">DESPRENDIBLE DE {{ $liquidacion->titulo() }}</div>
                         @if ($borrador)
-                            <div class="borrador">BORRADOR — NÓMINA SIN CERRAR</div>
+                            <div class="borrador">{{ $liquidacion->estaAnulada() ? 'NÓMINA ANULADA' : 'BORRADOR — NÓMINA SIN CERRAR' }}</div>
                         @endif
                     </td>
                 </tr>

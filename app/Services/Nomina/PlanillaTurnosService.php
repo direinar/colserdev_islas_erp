@@ -292,6 +292,26 @@ class PlanillaTurnosService
     }
 
     /**
+     * Horas nocturnas y festivas de cada empleado en los días de la planilla entre dos fechas (la
+     * quincena o el mes completo), para llevarlas a la nómina.
+     *
+     * @return array<int, array{horas_nocturnas: float, horas_festivas: float}>
+     */
+    public function horasEntre(PlanillaTurno $planilla, CarbonImmutable $desde, CarbonImmutable $hasta): array
+    {
+        return $planilla->asignaciones()
+            ->whereDate('fecha', '>=', $desde->toDateString())
+            ->whereDate('fecha', '<=', $hasta->toDateString())
+            ->get()
+            ->groupBy('empleado_id')
+            ->map(fn (Collection $asignaciones): array => [
+                'horas_nocturnas' => (float) $asignaciones->sum('horas_nocturnas'),
+                'horas_festivas' => (float) $asignaciones->sum('horas_festivas'),
+            ])
+            ->all();
+    }
+
+    /**
      * Jornada semanal máxima vigente al iniciar cada semana (para resaltar los excesos).
      *
      * @return list<int|null>

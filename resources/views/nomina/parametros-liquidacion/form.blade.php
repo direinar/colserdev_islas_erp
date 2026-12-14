@@ -42,6 +42,15 @@
             <input id="campo-horas_semanales" type="number" min="1" step="1" name="horas_semanales" class="form-control text-end"
                 value="{{ old('horas_semanales', $parametro?->horas_semanales ?? 42) }}" required>
         </div>
+        <div class="col-12">
+            <div class="alert alert-light border small mb-0" id="valores-hora" aria-live="polite">
+                <strong>Información (se calcula sola):</strong>
+                Vr hora ordinaria <strong data-valor-hora="ordinaria">$ {{ $parametro ? number_format($parametro->valorHoraOrdinaria(), 0, ',', '.') : '—' }}</strong> ·
+                Vr hora con recargo nocturno <strong data-valor-hora="nocturno">$ {{ $parametro ? number_format($parametro->valorHoraRecargoNocturno(), 0, ',', '.') : '—' }}</strong> ·
+                Vr hora con recargo dominical y festivo <strong data-valor-hora="festivo">$ {{ $parametro ? number_format($parametro->valorHoraRecargoFestivo(), 0, ',', '.') : '—' }}</strong>
+                <div class="text-muted">Valor del recargo por hora que se paga en la nómina: hora ordinaria × porcentaje de recargo.</div>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -89,3 +98,22 @@
         </div>
     </div>
 @endforeach
+
+<script>
+    (() => {
+        const campo = (nombre) => document.querySelector(`[name="${nombre}"]`);
+        const numero = (nombre) => Number(String(campo(nombre)?.value ?? '').replace(/\./g, '').replace(',', '.')) || 0;
+        const pesos = (valor) => '$ ' + Math.round(valor).toLocaleString('es-CO');
+
+        const calcular = () => {
+            const horas = numero('horas_mensuales');
+            const hora = horas > 0 ? Math.round(numero('salario_minimo') / horas) : 0;
+            document.querySelector('[data-valor-hora="ordinaria"]').textContent = pesos(hora);
+            document.querySelector('[data-valor-hora="nocturno"]').textContent = pesos(hora * Number(campo('porcentaje_recargo_nocturno')?.value || 0) / 100);
+            document.querySelector('[data-valor-hora="festivo"]').textContent = pesos(hora * Number(campo('porcentaje_recargo_festivo')?.value || 0) / 100);
+        };
+
+        ['salario_minimo', 'horas_mensuales', 'porcentaje_recargo_nocturno', 'porcentaje_recargo_festivo']
+            .forEach((nombre) => campo(nombre)?.addEventListener('input', calcular));
+    })();
+</script>

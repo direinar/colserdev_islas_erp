@@ -2,6 +2,7 @@
 
 use App\Models\Nomina\Empleado;
 use App\Models\Nomina\Festivo;
+use App\Models\Nomina\LiquidacionNomina;
 use App\Models\Nomina\ParametroLiquidacion;
 use App\Models\Nomina\PlanillaTurno;
 use App\Models\Nomina\Turno;
@@ -271,4 +272,26 @@ test('la planilla muestra solo los horarios que se llamaron y enlaza al catalogo
         ->assertSee('<tr data-turno="'.$this->manana->id.'" class="">', false)
         ->assertSee('<tr data-turno="'.$this->noche->id.'" class="">', false)
         ->assertSee('<tr data-turno="'.$otro->id.'" class="d-none">', false);
+});
+
+test('una planilla cerrada se reabre o se anula mientras la nomina del mes no este cerrada', function () {
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11, 'estado' => PlanillaTurno::ESTADO_CERRADA]);
+
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.index'))->assertOk()->assertSee('Reabrir')->assertSee('Anular');
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.show', $planilla))->assertOk()->assertSee('Reabrir para modificar');
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.liquidacion', $planilla))->assertOk()
+        ->assertSee('<th class="text-end">Valor RN</th>', false)->assertSee('<th class="text-end">Total recargos</th>', false);
+
+    $this->actingAs($this->admin)->patch(route('nomina.planillas-turnos.reabrir', $planilla))->assertRedirect(route('nomina.planillas-turnos.edit', $planilla));
+    expect($planilla->fresh()->estaCerrada())->toBeFalse();
+
+    // Con la nómina del mes cerrada no se anula: sus recargos ya se pagaron.
+    $planilla->update(['estado' => PlanillaTurno::ESTADO_CERRADA]);
+    $nomina = LiquidacionNomina::factory()->create(['anio' => 2026, 'mes' => 11, 'estado' => LiquidacionNomina::ESTADO_APROBADA]);
+    $this->actingAs($this->admin)->delete(route('nomina.planillas-turnos.destroy', $planilla))->assertSessionHas('error');
+    expect($planilla->fresh())->not->toBeNull();
+
+    $nomina->update(['estado' => LiquidacionNomina::ESTADO_ANULADA]);
+    $this->actingAs($this->admin)->delete(route('nomina.planillas-turnos.destroy', $planilla))->assertSessionHas('success');
+    expect($planilla->fresh())->toBeNull();
 });

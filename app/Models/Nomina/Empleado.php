@@ -27,6 +27,7 @@ class Empleado extends Model
         'cargo',
         'fecha_ingreso',
         'tipo_contrato',
+        'fecha_ultima_renovacion',
         'fecha_vencimiento_contrato',
         'prestaciones_liquidadas_hasta',
         'salario_basico',
@@ -47,6 +48,7 @@ class Empleado extends Model
 
     protected $casts = [
         'fecha_ingreso' => 'date',
+        'fecha_ultima_renovacion' => 'date',
         'fecha_vencimiento_contrato' => 'date',
         'prestaciones_liquidadas_hasta' => 'date',
         'fecha_retiro' => 'date',

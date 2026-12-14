@@ -93,7 +93,9 @@ class PrestacionesSocialesService
 
         return [
             'empleado' => $filas->first()->empleado,
-            'meses' => $filas->filter(fn (LiquidacionNominaEmpleado $fila): bool => $fila->liquidacion->esMensual())->count(),
+            // Dos quincenas del mismo mes cuentan como un mes.
+            'meses' => $filas->filter(fn (LiquidacionNominaEmpleado $fila): bool => $fila->liquidacion->esDeSueldos())
+                ->unique(fn (LiquidacionNominaEmpleado $fila): int => $fila->liquidacion->anio * 12 + $fila->liquidacion->mes)->count(),
             'sueldo' => $sueldo,
             'sobresueldos' => $sobresueldos,
             'auxilio' => $auxilio,

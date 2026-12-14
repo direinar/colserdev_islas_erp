@@ -23,10 +23,10 @@ class NominaLiquidacionService
     public function __construct(private PlanillaTurnosService $planillas) {}
 
     /**
-     * Crea la nómina del mes (con los recargos de la planilla de turnos) o una nómina adicional de
-     * liquidación de prestaciones sociales, con los empleados vinculados en el mes.
+     * Crea la nómina del mes o de una quincena (con los recargos de la planilla de turnos) o una nómina
+     * adicional de liquidación de prestaciones sociales, con los empleados vinculados en el periodo.
      */
-    public function crear(int $anio, int $mes, string $tipo = LiquidacionNomina::TIPO_MENSUAL): LiquidacionNomina
+    public function crear(int $anio, int $mes, string $tipo = LiquidacionNomina::TIPO_MENSUAL, ?int $quincena = null, ?string $descripcion = null): LiquidacionNomina
     {
         $finDelMes = CarbonImmutable::create($anio, $mes, 1)->endOfMonth();
         $parametros = ParametroLiquidacion::vigenteEn($finDelMes);
@@ -37,11 +37,13 @@ class NominaLiquidacionService
             ]);
         }
 
-        return DB::transaction(function () use ($anio, $mes, $parametros, $tipo): LiquidacionNomina {
+        return DB::transaction(function () use ($anio, $mes, $parametros, $tipo, $quincena, $descripcion): LiquidacionNomina {
             $liquidacion = LiquidacionNomina::create([
                 'anio' => $anio,
                 'mes' => $mes,
                 'tipo' => $tipo,
+                'quincena' => $tipo === LiquidacionNomina::TIPO_QUINCENA ? $quincena : null,
+                'descripcion' => $descripcion,
                 'parametro_liquidacion_id' => $parametros->id,
                 'estado' => LiquidacionNomina::ESTADO_BORRADOR,
             ]);
@@ -62,7 +64,7 @@ class NominaLiquidacionService
     {
         $presentes = $liquidacion->empleados()->pluck('empleado_id');
         $nuevos = Empleado::query()
-            ->vinculadosEntre($liquidacion->inicioDelMes()->toDateString(), $liquidacion->finDelMes()->toDateString())
+            ->vinculadosEntre($liquidacion->inicioDelPeriodo()->toDateString(), $liquidacion->finDelPeriodo()->toDateString())
             ->whereNotIn('id', $presentes)
             ->get();
 
@@ -73,36 +75,42 @@ class NominaLiquidacionService
                 'recibe_auxilio_transporte' => $empleado->recibe_auxilio_transporte,
                 'aplica_recargos' => $empleado->aplica_recargos,
                 // La nómina de prestaciones solo paga prima, cesantías e intereses: sin días de sueldo.
-                'dias_trabajados' => $liquidacion->esMensual() ? $this->diasSugeridos($empleado, $liquidacion) : 0,
+                'dias_trabajados' => $liquidacion->esDeSueldos() ? $this->diasSugeridos($empleado, $liquidacion) : 0,
                 'medio_pago' => $this->medioPagoDe($empleado),
             ]);
-            $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esMensual()))->save();
+            $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esDeSueldos()))->save();
         }
 
         return $nuevos->count();
     }
 
     /**
-     * Días a liquidar sobre base 30: el mes completo, o desde el ingreso / hasta el retiro.
+     * Días a liquidar sobre base 30: el periodo completo (30 el mes, 15 la quincena), o desde el
+     * ingreso / hasta el retiro.
      */
     public function diasSugeridos(Empleado $empleado, LiquidacionNomina $liquidacion): int
     {
-        $inicio = $liquidacion->inicioDelMes();
-        $fin = $liquidacion->finDelMes();
+        $inicio = $liquidacion->inicioDelPeriodo();
+        $fin = $liquidacion->finDelPeriodo();
         $desde = $empleado->fecha_ingreso && $empleado->fecha_ingreso->gt($inicio) ? CarbonImmutable::parse($empleado->fecha_ingreso) : $inicio;
         $hasta = ! $empleado->activo && $empleado->fecha_retiro && $empleado->fecha_retiro->lt($fin) ? CarbonImmutable::parse($empleado->fecha_retiro) : $fin;
 
         if ($desde->equalTo($inicio) && $hasta->equalTo($fin)) {
-            return 30;
+            return $liquidacion->diasDelPeriodo();
+        }
+        if ($hasta->lt($desde)) {
+            return 0;
         }
 
-        $diaFinal = $hasta->equalTo($fin) ? 30 : min(30, $hasta->day);
+        // El último día del mes cuenta como el 30; el de la primera quincena es el 15.
+        $diaFinal = $hasta->equalTo($fin) ? ($fin->day <= 15 ? 15 : 30) : min(30, $hasta->day);
 
         return max(0, $diaFinal - min(30, $desde->day) + 1);
     }
 
     /**
-     * Toma las horas nocturnas y festivas de la planilla de turnos del mes.
+     * Toma las horas nocturnas y festivas de la planilla de turnos del mes: todas en la nómina del mes,
+     * o las de los días de la quincena.
      *
      * @return bool Si existe la planilla del mes.
      */
@@ -114,7 +122,7 @@ class NominaLiquidacionService
             return false;
         }
 
-        $resumen = $this->planillas->resumen($planilla);
+        $resumen = $this->planillas->horasEntre($planilla, $liquidacion->inicioDelPeriodo(), $liquidacion->finDelPeriodo());
 
         foreach ($liquidacion->empleados()->get() as $fila) {
             $horas = $resumen[$fila->empleado_id] ?? null;
@@ -122,7 +130,7 @@ class NominaLiquidacionService
                 'horas_nocturnas' => $fila->aplica_recargos && $horas ? round($horas['horas_nocturnas'], 2) : 0,
                 'horas_festivas' => $fila->aplica_recargos && $horas ? round($horas['horas_festivas'], 2) : 0,
             ]);
-            $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esMensual()))->save();
+            $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esDeSueldos()))->save();
         }
 
         return true;
@@ -140,7 +148,7 @@ class NominaLiquidacionService
                 if (isset($novedades[$fila->id])) {
                     $fila->fill(array_intersect_key($novedades[$fila->id], array_flip(LiquidacionNominaEmpleado::NOVEDADES)));
                 }
-                $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esMensual()))->save();
+                $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esDeSueldos()))->save();
             }
         });
     }
@@ -250,18 +258,18 @@ class NominaLiquidacionService
         $planilla = $liquidacion->planillaTurnos();
         $filas = $liquidacion->empleados()->with('empleado')->get();
 
-        if ($liquidacion->esMensual() && $filas->contains('aplica_recargos', true)) {
+        if ($liquidacion->esDeSueldos() && $filas->contains('aplica_recargos', true)) {
             if ($planilla === null) {
                 $alertas[] = 'No existe la planilla de turnos de '.$liquidacion->nombreDelMes().': los recargos van en cero salvo que los digite.';
-            } elseif (! $planilla->estaCerrada()) {
+            } elseif (! $planilla->estaCerrada() && $liquidacion->cierraLaPlanilla()) {
                 $alertas[] = 'La planilla de turnos de '.$liquidacion->nombreDelMes().' no está cerrada: ciérrela y use «Traer recargos» para tomar las horas definitivas.';
             }
         }
 
         foreach ($filas as $fila) {
             $nombre = $fila->empleado->nombreParaNomina();
-            if ($fila->dias_trabajados + $fila->dias_vacaciones_disfrutadas > 30) {
-                $alertas[] = $nombre.': los días trabajados más las vacaciones disfrutadas pasan de 30.';
+            if ($fila->dias_trabajados + $fila->dias_vacaciones_disfrutadas > $liquidacion->diasDelPeriodo()) {
+                $alertas[] = $nombre.': los días trabajados más las vacaciones disfrutadas pasan de '.$liquidacion->diasDelPeriodo().'.';
             }
             if ($fila->neto_pagar < 0) {
                 $alertas[] = $nombre.': el neto a pagar es negativo.';

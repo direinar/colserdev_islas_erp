@@ -70,6 +70,9 @@
                                         Vence {{ $empleado->fecha_vencimiento_contrato->format('d/m/Y') }}
                                     </div>
                                 @endif
+                                @if ($empleado->fecha_ultima_renovacion)
+                                    <div class="small text-muted">Renovado {{ $empleado->fecha_ultima_renovacion->format('d/m/Y') }}</div>
+                                @endif
                             </td>
                             <td class="text-end">$ {{ number_format((float) $empleado->salario_basico, 0, ',', '.') }}</td>
                             <td class="text-center">{{ $empleado->recibe_auxilio_transporte ? 'Sí' : 'No' }}</td>

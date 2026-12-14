@@ -56,9 +56,9 @@
                         <th>Horas trabajadas</th>
                         <th>Horas RN</th>
                         <th>Horas RF</th>
-                        <th>Valor RN</th>
-                        <th>Valor RF</th>
-                        <th>Total recargos</th>
+                        <th class="text-end">Valor RN</th>
+                        <th class="text-end">Valor RF</th>
+                        <th class="text-end">Total recargos</th>
                     </tr>
                 </thead>
                 <tbody>

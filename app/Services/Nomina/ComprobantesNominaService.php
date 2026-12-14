@@ -22,7 +22,8 @@ use Illuminate\Support\Collection;
  * Las cuentas salen de nomina_cuentas_contables (Informes → Contables → Cuentas de los
  * comprobantes, pestaña Nómina). Las cifras se pueden modificar para cuadrarlas con lo
  * liquidado por el operador (PILA): se guardan en nomina_comprobantes. La línea del banco
- * siempre cuadra el comprobante.
+ * siempre cuadra el comprobante; el neto se puede repartir en varios pagos (bancos distintos,
+ * el mismo banco varias veces o efectivo): cada uno con su valor y el que va sin valor lleva el resto.
  */
 class ComprobantesNominaService
 {
@@ -50,6 +51,11 @@ class ComprobantesNominaService
         'aporte_caja' => [null, 'APORTE A CAJAS DE COMPENSACIÓN'],
     ];
 
+    /**
+     * Medio de un pago del neto que no es un banco.
+     */
+    public const EFECTIVO = 'efectivo';
+
     private ?Collection $cuentas = null;
 
     public function __construct(private PrestacionesSocialesService $prestaciones) {}
@@ -61,13 +67,13 @@ class ComprobantesNominaService
      */
     public function tiposDeNomina(LiquidacionNomina $liquidacion): array
     {
-        return $liquidacion->esMensual() ? ['nomina', 'parafiscales', 'provision'] : ['prestaciones'];
+        return $liquidacion->esDeSueldos() ? ['nomina', 'parafiscales', 'provision'] : ['prestaciones'];
     }
 
     /**
      * Comprobante con los ajustes guardados aplicados.
      *
-     * @return array{tipo: string, titulo: string, origen: int, lineas: list<array<string, mixed>>, debito: float, credito: float, ajustado: bool, banco_id: ?int, bancos: Collection<int, Banco>}
+     * @return array{tipo: string, titulo: string, origen: int, lineas: list<array<string, mixed>>, debito: float, credito: float, ajustado: bool, banco_id: ?int, pagos: list<array{medio: string, valor: ?float}>, bancos: Collection<int, Banco>}
      */
     public function generar(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen): array
     {
@@ -87,7 +93,7 @@ class ComprobantesNominaService
         }
         unset($linea);
 
-        $lineas = $this->cuadrarConBanco($lineas);
+        $lineas = $this->repartirPagos($this->cuadrarConBanco($lineas), $registro?->pagos ?? []);
         $lineas = array_values(array_filter($lineas, fn (array $linea): bool => round($linea['debito'], 2) != 0.0 || round($linea['credito'], 2) != 0.0 || $linea['ajustado']));
 
         return [
@@ -99,18 +105,26 @@ class ComprobantesNominaService
             'credito' => array_sum(array_column($lineas, 'credito')),
             'ajustado' => collect($lineas)->contains('ajustado', true),
             'banco_id' => $registro?->banco_id,
+            'pagos' => $registro?->pagos ?: [['medio' => (string) ($registro?->banco_id ?? ''), 'valor' => null]],
             'bancos' => Banco::query()->orderBy('name')->get(),
         ];
     }
 
     /**
-     * Guarda el banco con que se paga y las cifras modificadas (solo las que difieren de lo calculado).
+     * Guarda los pagos del neto (bancos o efectivo con su valor; el que va sin valor lleva el resto) y
+     * las cifras modificadas (solo las que difieren de lo calculado).
      *
      * @param  array<string, array{debito?: mixed, credito?: mixed}>  $valores
+     * @param  list<array{medio: string, valor: mixed}>  $pagos  medio = id del banco o «efectivo»
      */
-    public function guardarAjustes(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen, ?int $bancoId, array $valores, ?int $usuarioId): void
+    public function guardarAjustes(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen, array $pagos, array $valores, ?int $usuarioId): void
     {
-        $banco = $bancoId ? Banco::query()->find($bancoId) : null;
+        $pagos = array_values(array_map(fn (array $pago): array => [
+            'medio' => (string) $pago['medio'],
+            'valor' => ($pago['valor'] ?? '') === '' || $pago['valor'] === null ? null : round((float) $pago['valor']),
+        ], array_filter($pagos, fn (array $pago): bool => ($pago['medio'] ?? '') !== '')));
+        $bancoId = collect($pagos)->first(fn (array $pago): bool => $pago['medio'] !== self::EFECTIVO)['medio'] ?? null;
+        $banco = $bancoId ? Banco::query()->find((int) $bancoId) : null;
         $ajustes = [];
 
         foreach ($this->calculadas($tipo, $origen, $banco) as $linea) {
@@ -126,7 +140,7 @@ class ComprobantesNominaService
 
         ComprobanteNomina::query()->updateOrCreate(
             ['tipo' => $tipo, 'referencia' => $this->referencia($tipo, $origen)],
-            ['banco_id' => $banco?->id, 'valores' => $ajustes ?: null, 'user_id' => $usuarioId],
+            ['banco_id' => $banco?->id, 'pagos' => $pagos ?: null, 'valores' => $ajustes ?: null, 'user_id' => $usuarioId],
         );
     }
 
@@ -442,6 +456,53 @@ class ComprobantesNominaService
                 $saldo = 0.0;
             }
         }
+
+        return $lineas;
+    }
+
+    /**
+     * Reparte la línea del banco en los pagos elegidos: cada uno con su valor y el que va sin valor
+     * con el resto. Sin pagos registrados queda la línea del banco tal cual (un solo banco). Si los
+     * valores no suman el neto, el comprobante muestra el descuadre.
+     *
+     * @param  list<array<string, mixed>>  $lineas
+     * @param  list<array{medio: string, valor: ?float}>  $pagos
+     * @return list<array<string, mixed>>
+     */
+    private function repartirPagos(array $lineas, array $pagos): array
+    {
+        $indice = collect($lineas)->search(fn (array $linea): bool => $linea['banco']);
+        if ($indice === false || $pagos === []) {
+            return $lineas;
+        }
+
+        $original = $lineas[$indice];
+        $lado = $original['debito'] > 0 ? 'debito' : 'credito';
+        $total = $original[$lado];
+        $resto = max(0.0, $total - array_sum(array_map(fn (array $pago): float => (float) ($pago['valor'] ?? 0), $pagos)));
+        $conResto = collect($pagos)->search(fn (array $pago): bool => $pago['valor'] === null);
+        $bancos = Banco::query()->whereIn('id', collect($pagos)->pluck('medio')->reject(self::EFECTIVO))->get()->keyBy('id');
+        $nuevas = [];
+
+        foreach ($pagos as $numero => $pago) {
+            $valor = $pago['valor'] !== null ? (float) $pago['valor'] : ($numero === $conResto ? $resto : 0.0);
+            $banco = $bancos->get((int) $pago['medio']);
+            $efectivo = $pago['medio'] === self::EFECTIVO;
+            $nuevas[] = [
+                'clave' => count($pagos) === 1 ? $original['clave'] : $original['clave'].'#'.($numero + 1),
+                'cuenta' => $efectivo ? $this->cuentas()->get('efectivo')?->cuenta : ($banco?->cuenta_contable ?: $this->cuentas()->get('bancos')?->cuenta),
+                'concepto' => $original['concepto'].($efectivo ? ' - PAGO EN EFECTIVO' : (count($pagos) > 1 ? ' - PAGO '.($numero + 1) : '')),
+                // En la liquidación de contrato el tercero del pago es el empleado.
+                'tercero' => $original['identificacion'] !== '' ? $original['tercero'] : ($efectivo ? 'GENERAL' : ($banco ? mb_strtoupper($banco->name) : 'ELEGIR BANCO')),
+                'debito' => $lado === 'debito' ? $valor : 0.0,
+                'credito' => $lado === 'credito' ? $valor : 0.0,
+                'banco' => true,
+                'calculado' => ['debito' => 0.0, 'credito' => 0.0],
+                'ajustado' => false,
+            ] + $original;
+        }
+
+        array_splice($lineas, $indice, 1, $nuevas);
 
         return $lineas;
     }

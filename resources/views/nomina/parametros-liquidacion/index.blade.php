@@ -27,8 +27,8 @@
                         <th class="text-end">Salario básico</th>
                         <th class="text-end">Aux. transporte</th>
                         <th class="text-end">Valor hora</th>
-                        <th class="text-end">Recargo nocturno</th>
-                        <th class="text-end">Recargo festivo</th>
+                        <th class="text-end">Vr hora recargo nocturno</th>
+                        <th class="text-end">Vr hora recargo dominical</th>
                         <th width="250">Acciones</th>
                     </tr>
                 </thead>
@@ -45,8 +45,8 @@
                             <td class="text-end">$ {{ number_format((float) $parametro->salario_minimo, 0, ',', '.') }}</td>
                             <td class="text-end">$ {{ number_format((float) $parametro->auxilio_transporte, 0, ',', '.') }}</td>
                             <td class="text-end">$ {{ number_format($parametro->valorHoraOrdinaria(), 0, ',', '.') }}</td>
-                            <td class="text-end">{{ (float) $parametro->porcentaje_recargo_nocturno }} %</td>
-                            <td class="text-end">{{ (float) $parametro->porcentaje_recargo_festivo }} %</td>
+                            <td class="text-end">$ {{ number_format($parametro->valorHoraRecargoNocturno(), 0, ',', '.') }} <span class="small text-muted">({{ (float) $parametro->porcentaje_recargo_nocturno }} %)</span></td>
+                            <td class="text-end">$ {{ number_format($parametro->valorHoraRecargoFestivo(), 0, ',', '.') }} <span class="small text-muted">({{ (float) $parametro->porcentaje_recargo_festivo }} %)</span></td>
                             <td>
                                 <x-action-buttons :showRoute="'nomina.parametros-liquidacion.show'" :editRoute="'nomina.parametros-liquidacion.edit'" :deleteRoute="'nomina.parametros-liquidacion.destroy'" :id="$parametro" />
                             </td>

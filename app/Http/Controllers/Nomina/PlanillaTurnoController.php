@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Nomina;
 
 use App\Http\Controllers\Controller;
+use App\Models\Nomina\LiquidacionNomina;
 use App\Models\Nomina\PlanillaTurno;
 use App\Models\Nomina\Turno;
 use App\Services\Nomina\PlanillaTurnosService;
@@ -174,27 +175,49 @@ class PlanillaTurnoController extends Controller
             ->with('success', 'Planilla cerrada: los recargos quedan listos para la nómina.');
     }
 
+    /**
+     * Reabrir una planilla cerrada para modificarla. Si la nómina de sueldos del mes ya se cerró, se
+     * avisa: los recargos pagados no cambian hasta reabrir esa nómina y traer de nuevo los recargos.
+     */
     public function reabrir(PlanillaTurno $planillas_turno): RedirectResponse
     {
         $planillas_turno->update(['estado' => PlanillaTurno::ESTADO_BORRADOR]);
+        $mensaje = 'Planilla reabierta para edición.';
+
+        if ($this->nominaCerrada($planillas_turno)) {
+            $mensaje .= ' La nómina de '.$planillas_turno->nombreDelMes().' está cerrada: si cambian los recargos, reábrala y use «Traer recargos».';
+        }
 
         return redirect()
             ->route('nomina.planillas-turnos.edit', $planillas_turno)
-            ->with('success', 'Planilla reabierta para edición.');
+            ->with('success', $mensaje);
     }
 
+    /**
+     * Anular (eliminar) la planilla con sus turnos, también si está cerrada, siempre que la nómina de
+     * sueldos del mes no esté cerrada (sus recargos ya se pagaron con estos turnos).
+     */
     public function destroy(PlanillaTurno $planillas_turno): RedirectResponse
     {
-        if ($planillas_turno->estaCerrada()) {
+        if ($this->nominaCerrada($planillas_turno)) {
             return redirect()
                 ->route('nomina.planillas-turnos.index')
-                ->with('error', 'No se puede eliminar una planilla cerrada.');
+                ->with('error', 'La nómina de '.$planillas_turno->nombreDelMes().' está cerrada: reábrala o anúlela antes de anular la planilla.');
         }
 
         $planillas_turno->delete();
 
         return redirect()
             ->route('nomina.planillas-turnos.index')
-            ->with('success', 'Planilla eliminada correctamente.');
+            ->with('success', 'Planilla anulada: se eliminaron sus turnos.');
+    }
+
+    private function nominaCerrada(PlanillaTurno $planilla): bool
+    {
+        return LiquidacionNomina::query()
+            ->where('anio', $planilla->anio)->where('mes', $planilla->mes)
+            ->whereIn('tipo', [LiquidacionNomina::TIPO_MENSUAL, LiquidacionNomina::TIPO_QUINCENA])
+            ->where('estado', LiquidacionNomina::ESTADO_APROBADA)
+            ->exists();
     }
 }

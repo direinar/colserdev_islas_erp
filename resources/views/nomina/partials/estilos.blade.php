@@ -17,6 +17,7 @@
     .nm-estado::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: currentColor; }
     .nm-estado.borrador { background: #fff8e1; color: #9a7400; border: 1px solid #e0a800; }
     .nm-estado.aprobada { background: #e8f5ee; color: #146c43; border: 1px solid #198754; }
+    .nm-estado.anulada { background: #fdecec; color: #b02a37; border: 1px solid #dc3545; text-decoration: line-through; }
 
     .nm-tabs .nav-link { font-weight: 600; color: #495057; }
     .nm-tabs .nav-link.active { color: #0d6efd; }

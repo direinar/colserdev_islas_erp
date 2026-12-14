@@ -2,6 +2,8 @@
 
 use App\Models\Nomina\Empleado;
 use App\Models\User;
+use App\Services\Nomina\PrestacionesSocialesService;
+use Carbon\CarbonImmutable;
 
 function datosEmpleado(array $cambios = []): array
 {
@@ -109,4 +111,24 @@ test('muestra el listado, la ficha y el formulario de edicion del empleado', fun
     $this->actingAs($admin)->get(route('nomina.empleados.show', $empleado))->assertOk()->assertSee('El contrato vence el');
     $this->actingAs($admin)->get(route('nomina.empleados.edit', $empleado))->assertOk()->assertSee($empleado->numero_documento);
     $this->actingAs($admin)->get(route('nomina.empleados.create'))->assertOk();
+});
+
+test('la ultima renovacion se registra aparte y no cambia el tiempo para las prestaciones', function () {
+    $gerente = User::factory()->create(['role' => User::ROLE_GERENTE]);
+
+    $this->actingAs($gerente)->post(route('nomina.empleados.store'), datosEmpleado([
+        'fecha_ingreso' => '2025-11-05', 'tipo_contrato' => 'fijo', 'fecha_ultima_renovacion' => '2026-11-05', 'fecha_vencimiento_contrato' => '2027-11-04',
+    ]))->assertSessionHasNoErrors();
+    $empleado = Empleado::sole();
+
+    expect($empleado->fecha_ingreso->toDateString())->toBe('2025-11-05')
+        ->and($empleado->fecha_ultima_renovacion->toDateString())->toBe('2026-11-05')
+        ->and(app(PrestacionesSocialesService::class)->desde($empleado, CarbonImmutable::create(2026, 7, 1))->toDateString())->toBe('2026-07-01');
+
+    $this->actingAs($gerente)->get(route('nomina.empleados.show', $empleado))->assertOk()->assertSee('Fecha inicial de ingreso')->assertSee('05/11/2026');
+    $this->actingAs($gerente)->get(route('nomina.empleados.index'))->assertOk()->assertSee('Renovado 05/11/2026');
+
+    $this->actingAs($gerente)->put(route('nomina.empleados.update', $empleado), datosEmpleado([
+        'numero_documento' => $empleado->numero_documento, 'fecha_ingreso' => '2025-11-05', 'fecha_ultima_renovacion' => '2025-01-01',
+    ]))->assertSessionHasErrors('fecha_ultima_renovacion');
 });
