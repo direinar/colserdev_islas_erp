@@ -15,3 +15,7 @@ NominaLiquidacionService replica la hoja NOMINA: básico = sueldo/30×días; vac
 - Costo total de la nómina no incluye aporte_salud (la EPS la paga el empleado), pero el comprobante de parafiscales sí lleva la EPS.
 - Comprobantes (ComprobantesNominaService): las cifras se ajustan al PILA guardando solo las diferencias por clave de línea en nomina_comprobantes; la línea del banco nunca se edita y siempre cuadra. El neto pagado va en total por forma de pago, no por empleado.
 - Cerrar la nómina mensual cierra su planilla de turnos. La planilla se programa por turno (programacion[fecha][turno][] = empleados) y las horas de una semana incluyen los días del mes vecino.
+
+## Planilla de turnos: varios turnos por día y horarios llamados (14/12/2026)
+- Un empleado puede tener varios turnos el mismo día (única: planilla+empleado+fecha+turno). PlanillaTurnosService::guardar bloquea dos turnos cuyos horarios se crucen, incluida la noche anterior que termina en la mañana; los que solo se tocan (6AM-2PM y 2PM-10PM) sí se permiten. bloqueo-cruces.blade.php hace lo mismo en pantalla. En el resumen, dias[fecha] y fuera[fecha] son listas de asignaciones.
+- Los horarios se crean, modifican y borran en el catálogo nomina.turnos. Cada planilla guarda en nomina_planillas_turnos.horarios los que se llamaron con el botón «Horarios de la planilla»; se muestran esos más los que ya tienen operarios. Con horarios null (planillas anteriores) se muestran todos los activos.

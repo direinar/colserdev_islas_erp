@@ -128,7 +128,7 @@ test('muestra la programacion y la planilla de turnos para imprimir', function (
         ->assertSee('Copiar semana anterior');
     $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', [$planilla, 'vista' => 'empleados']))
         ->assertOk()
-        ->assertSee('name="turnos['.$rosa->id.'][2026-11-03]"', false)
+        ->assertSee('name="turnos['.$rosa->id.'][2026-11-03][]"', false)
         ->assertSee('Copiar semana anterior');
     $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.show', $planilla))
         ->assertOk()
@@ -154,12 +154,6 @@ test('programa por turno con uno o varios operarios por dia', function () {
 
     $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', $planilla))->assertOk()->assertSee('MARIA, ROSA');
 
-    // Un operario no queda en dos turnos el mismo día.
-    $this->actingAs($this->admin)->put(route('nomina.planillas-turnos.update', $planilla), [
-        'vista' => 'turnos',
-        'programacion' => ['2026-11-05' => [$this->noche->id => [$rosa->id], $this->manana->id => [$rosa->id]]],
-    ])->assertSessionHasErrors(['turnos' => 'ROSA quedó en dos turnos el 05/11.']);
-    expect($planilla->asignaciones()->count())->toBe(3);
 });
 
 test('las horas de la primera semana incluyen los dias del mes anterior', function () {
@@ -191,4 +185,90 @@ test('no se elimina un empleado ni un turno que ya tienen turnos en planillas', 
 
     expect($rosa->fresh())->not->toBeNull()
         ->and($this->noche->fresh())->not->toBeNull();
+});
+
+test('un operario puede tener varios turnos el mismo dia si los horarios no se cruzan', function () {
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+    $armando = Empleado::factory()->create(['nombre_corto' => 'ARMANDO']);
+    $tarde = Turno::factory()->create(['nombre' => '2PM-10PM', 'hora_inicio' => '14:00', 'hora_fin' => '22:00']);
+
+    // Mañana y tarde el 3 (se tocan a las 2 p. m.), y la noche del 3 que empieza cuando acaba la tarde.
+    $this->actingAs($this->admin)->put(route('nomina.planillas-turnos.update', $planilla), [
+        'vista' => 'turnos',
+        'programacion' => ['2026-11-03' => [
+            $this->manana->id => [$armando->id],
+            $tarde->id => [$armando->id],
+            $this->noche->id => [$armando->id],
+        ]],
+    ])->assertSessionHasNoErrors();
+
+    $fila = app(PlanillaTurnosService::class)->resumen($planilla)[$armando->id];
+    expect($planilla->asignaciones()->count())->toBe(3)
+        ->and(collect($fila['dias']['2026-11-03'])->pluck('turno.nombre')->all())->toBe(['6AM-2PM', '2PM-10PM', '10PM-6AM'])
+        ->and($fila['horas_trabajadas'])->toBe(24.0);
+
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.show', $planilla))->assertOk()->assertSee('6AM-2PM<br>2PM-10PM<br>10PM-6AM', false);
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.liquidacion', $planilla))->assertOk()->assertSee('6AM-2PM<br>2PM-10PM<br>10PM-6AM', false);
+
+    // Por empleado también se pueden marcar varios turnos en el día.
+    $this->actingAs($this->admin)->put(route('nomina.planillas-turnos.update', $planilla), [
+        'turnos' => [$armando->id => ['2026-11-04' => [$this->manana->id, $tarde->id]]],
+    ])->assertSessionHasNoErrors();
+    expect($planilla->asignaciones()->whereDate('fecha', '2026-11-04')->count())->toBe(2);
+});
+
+test('bloquea programar a un operario en horarios que se cruzan', function (array $programacion, string $mensaje) {
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+    $armando = Empleado::factory()->create(['nombre_corto' => 'ARMANDO']);
+    $turnos = [
+        'manana' => $this->manana,
+        'noche' => $this->noche,
+        'medio' => Turno::factory()->create(['nombre' => '12PM-8PM', 'hora_inicio' => '12:00', 'hora_fin' => '20:00']),
+        'madrugada' => Turno::factory()->create(['nombre' => '5AM-1PM', 'hora_inicio' => '05:00', 'hora_fin' => '13:00']),
+    ];
+    $enviado = [];
+    foreach ($programacion as $fecha => $nombres) {
+        foreach ($nombres as $nombre) {
+            $enviado[$fecha][$turnos[$nombre]->id] = [$armando->id];
+        }
+    }
+
+    $this->actingAs($this->admin)->put(route('nomina.planillas-turnos.update', $planilla), ['vista' => 'turnos', 'programacion' => $enviado])
+        ->assertSessionHasErrors(['turnos' => $mensaje]);
+    expect($planilla->asignaciones()->count())->toBe(0);
+})->with([
+    'el mismo día' => [
+        ['2026-11-24' => ['manana', 'medio']],
+        'ARMANDO ya está en el turno 6AM-2PM del 24/11: no se puede programar en 12PM-8PM del 24/11 porque los horarios se cruzan.',
+    ],
+    'la noche anterior' => [
+        ['2026-11-23' => ['noche'], '2026-11-24' => ['madrugada']],
+        'ARMANDO ya está en el turno 10PM-6AM del 23/11: no se puede programar en 5AM-1PM del 24/11 porque los horarios se cruzan.',
+    ],
+]);
+
+test('la planilla muestra solo los horarios que se llamaron y enlaza al catalogo', function () {
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+    $rosa = Empleado::factory()->create(['nombre_corto' => 'ROSA']);
+
+    // Sin horarios elegidos se muestran todos los activos.
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', $planilla))->assertOk()
+        ->assertSee('<tr data-turno="'.$this->noche->id.'" class="">', false)
+        ->assertSee('<tr data-turno="'.$this->manana->id.'" class="">', false)
+        ->assertSee(route('nomina.turnos.index'), false);
+
+    $this->actingAs($this->admin)->put(route('nomina.planillas-turnos.update', $planilla), [
+        'vista' => 'turnos',
+        'horarios' => [$this->manana->id],
+        'programacion' => ['2026-11-03' => [$this->noche->id => [$rosa->id]]],
+    ])->assertSessionHasNoErrors();
+
+    expect($planilla->fresh()->horarios)->toBe([$this->manana->id]);
+
+    // Se muestran el horario llamado y el que ya tiene operarios; los demás quedan ocultos.
+    $otro = Turno::factory()->create(['nombre' => '2PM-10PM', 'hora_inicio' => '14:00', 'hora_fin' => '22:00']);
+    $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.edit', $planilla))->assertOk()
+        ->assertSee('<tr data-turno="'.$this->manana->id.'" class="">', false)
+        ->assertSee('<tr data-turno="'.$this->noche->id.'" class="">', false)
+        ->assertSee('<tr data-turno="'.$otro->id.'" class="d-none">', false);
 });

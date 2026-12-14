@@ -8,7 +8,7 @@
     <div class="container-fluid">
 
         <x-page-header :title="'Programar turnos · '.$planilla->nombreDelMes()" icon="calendar-week"
-            :subtitle="$vista === 'turnos' ? 'Primero los horarios: en cada turno y día elija el operario, o varios si el turno lleva más de uno. Las horas se calculan al guardar.' : 'Seleccione el turno de cada empleado por día; deje «—» en los días de descanso. Las horas se calculan al guardar.'">
+            :subtitle="$vista === 'turnos' ? 'Primero los horarios: en cada turno y día elija el operario, o varios si el turno lleva más de uno. Las horas se calculan al guardar.' : 'Marque el turno de cada empleado por día (puede tener varios si los horarios no se cruzan); deje «—» en los días de descanso. Las horas se calculan al guardar.'">
             <a href="{{ route('nomina.planillas-turnos.show', $planilla) }}" class="btn btn-light">Ver turnos</a>
             <a href="{{ route('nomina.planillas-turnos.liquidacion', $planilla) }}" class="btn btn-light">Recargos</a>
             <a href="{{ route('nomina.planillas-turnos.index') }}" class="btn btn-light">Volver</a>
@@ -37,7 +37,7 @@
         @elseif ($vista === 'turnos')
             @include('nomina.planillas-turnos.por-turno')
         @else
-            <form method="POST" action="{{ route('nomina.planillas-turnos.update', $planilla) }}">
+            <form method="POST" action="{{ route('nomina.planillas-turnos.update', $planilla) }}" id="form-por-empleado">
                 @csrf
                 @method('PUT')
                 <input type="hidden" name="vista" value="empleados">
@@ -72,20 +72,31 @@
                                         @foreach ($semana as $posicion => $dia)
                                             @if ($dia->month === $planilla->mes)
                                                 @php($fecha = $dia->toDateString())
-                                                @php($actual = old("turnos.{$empleado->id}.{$fecha}", $resumen[$empleado->id]['dias'][$fecha]->turno_id ?? ''))
-                                                <td data-posicion="{{ $posicion }}">
-                                                    <select name="turnos[{{ $empleado->id }}][{{ $fecha }}]" class="form-select form-select-sm celda-turno"
-                                                        aria-label="Turno de {{ $empleado->nombre_corto }} el {{ $dia->format('d/m') }}">
-                                                        <option value="">—</option>
-                                                        @foreach ($turnos as $turno)
-                                                            <option value="{{ $turno->id }}" data-color="{{ $turno->color }}" @selected((string) $actual === (string) $turno->id)>
-                                                                {{ $turno->nombre }}
-                                                            </option>
-                                                        @endforeach
-                                                    </select>
+                                                @php($actuales = array_map('intval', old('vista') === 'empleados' ? (array) old("turnos.{$empleado->id}.{$fecha}", []) : collect($resumen[$empleado->id]['dias'][$fecha] ?? [])->pluck('turno_id')->all()))
+                                                @php($primero = $turnos->firstWhere('id', $actuales[0] ?? null))
+                                                <td data-posicion="{{ $posicion }}" class="p-1">
+                                                    <div class="dropdown celda-turnos">
+                                                        <button type="button" class="btn btn-sm btn-outline-secondary w-100 text-truncate resumen-turnos" data-bs-toggle="dropdown"
+                                                            data-bs-auto-close="outside" aria-expanded="false" style="max-width: 9rem; background-color: {{ $primero?->color }};"
+                                                            aria-label="Turnos de {{ $empleado->nombre_corto }} el {{ $dia->format('d/m') }}">
+                                                            {{ $turnos->whereIn('id', $actuales)->pluck('nombre')->implode(', ') ?: '—' }}
+                                                        </button>
+                                                        <div class="dropdown-menu p-2 small">
+                                                            @foreach ($turnos as $turno)
+                                                                <div class="form-check text-start">
+                                                                    <input class="form-check-input" type="checkbox" name="turnos[{{ $empleado->id }}][{{ $fecha }}][]"
+                                                                        value="{{ $turno->id }}" id="tu-{{ $empleado->id }}-{{ $fecha }}-{{ $turno->id }}"
+                                                                        data-color="{{ $turno->color }}" data-nombre="{{ $empleado->nombre_corto }}" data-empleado="{{ $empleado->id }}" data-fecha="{{ $fecha }}"
+                                                                        data-turno-nombre="{{ $turno->nombre }}" data-inicio="{{ $turno->minutoInicio() }}" data-duracion="{{ $turno->duracionEnMinutos() }}"
+                                                                        @checked(in_array($turno->id, $actuales, true))>
+                                                                    <label class="form-check-label" for="tu-{{ $empleado->id }}-{{ $fecha }}-{{ $turno->id }}">{{ $turno->nombre }}</label>
+                                                                </div>
+                                                            @endforeach
+                                                        </div>
+                                                    </div>
                                                 </td>
                                             @else
-                                                <td class="dia-fuera" data-posicion="{{ $posicion }}">{{ $resumen[$empleado->id]['fuera'][$dia->toDateString()]->turno->nombre ?? '' }}</td>
+                                                <td class="dia-fuera" data-posicion="{{ $posicion }}">{{ collect($resumen[$empleado->id]['fuera'][$dia->toDateString()] ?? [])->map(fn ($asignacion) => $asignacion->turno->nombre)->implode(', ') }}</td>
                                             @endif
                                         @endforeach
                                         <td>{{ (float) $resumen[$empleado->id]['semanas'][$indice] }}</td>
@@ -110,15 +121,19 @@
 
     </div>
 
+    @include('nomina.planillas-turnos.bloqueo-cruces', ['formulario' => 'form-por-empleado'])
+
     <script>
         (() => {
-            const pintar = (select) => {
-                select.style.backgroundColor = select.selectedOptions[0]?.dataset.color || '';
+            const resumir = (celda) => {
+                const marcadas = [...celda.querySelectorAll('input:checked')];
+                const boton = celda.querySelector('.resumen-turnos');
+                boton.textContent = marcadas.length ? marcadas.map((casilla) => casilla.nextElementSibling.textContent.trim()).join(', ') : '—';
+                boton.style.backgroundColor = marcadas[0]?.dataset.color || '';
             };
 
-            document.querySelectorAll('select.celda-turno').forEach((select) => {
-                pintar(select);
-                select.addEventListener('change', () => pintar(select));
+            document.querySelectorAll('.celda-turnos').forEach((celda) => {
+                celda.addEventListener('change', () => resumir(celda));
             });
 
             document.querySelectorAll('[data-copiar-semana]').forEach((boton) => {
@@ -130,13 +145,14 @@
                     actual.querySelectorAll('tr[data-empleado]').forEach((fila) => {
                         const filaAnterior = anterior.querySelector(`tr[data-empleado="${fila.dataset.empleado}"]`);
 
-                        fila.querySelectorAll('td[data-posicion] select').forEach((select) => {
-                            const posicion = select.closest('td').dataset.posicion;
-                            const origen = filaAnterior?.querySelector(`td[data-posicion="${posicion}"] select`);
+                        fila.querySelectorAll('td[data-posicion] .celda-turnos').forEach((celda) => {
+                            const posicion = celda.closest('td').dataset.posicion;
+                            const origen = filaAnterior?.querySelector(`td[data-posicion="${posicion}"] .celda-turnos`);
 
                             if (origen) {
-                                select.value = origen.value;
-                                pintar(select);
+                                const elegidos = [...origen.querySelectorAll('input:checked')].map((casilla) => casilla.value);
+                                celda.querySelectorAll('input').forEach((casilla) => { casilla.checked = elegidos.includes(casilla.value); });
+                                resumir(celda);
                             }
                         });
                     });

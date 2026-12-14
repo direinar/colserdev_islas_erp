@@ -41,8 +41,8 @@
                                 @foreach ($semana as $dia)
                                     @if ($dia->month !== $planilla->mes)
                                         <td class="dia-fuera"></td>
-                                    @elseif ($asignacion = $resumen[$empleado->id]['dias'][$dia->toDateString()] ?? null)
-                                        <td style="background-color: {{ $asignacion->turno->color }}">{{ $asignacion->turno->nombre }}</td>
+                                    @elseif ($delDia = $resumen[$empleado->id]['dias'][$dia->toDateString()] ?? null)
+                                        <td style="background-color: {{ $delDia[0]->turno->color }}">{!! collect($delDia)->map(fn ($asignacion) => e($asignacion->turno->nombre))->implode('<br>') !!}</td>
                                     @else
                                         <td class="text-muted">Descanso</td>
                                     @endif

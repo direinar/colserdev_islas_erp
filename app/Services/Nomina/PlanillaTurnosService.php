@@ -69,25 +69,29 @@ class PlanillaTurnosService
     }
 
     /**
-     * Reemplaza los turnos de la planilla por los enviados y calcula sus horas.
+     * Reemplaza los turnos de la planilla por los enviados y calcula sus horas. Un empleado puede
+     * tener varios turnos el mismo día, pero no dos cuyos horarios se crucen.
      *
-     * @param  array<int|string, array<string, int|string|null>>  $turnosPorEmpleado  empleado_id => [Y-m-d => turno_id]
+     * @param  array<int|string, array<string, int|string|list<int|string>|null>>  $turnosPorEmpleado  empleado_id => [Y-m-d => turno_id o [turno_id, ...]]
      */
     public function guardar(PlanillaTurno $planilla, array $turnosPorEmpleado): void
     {
-        $empleadosValidos = $this->empleados($planilla)->pluck('id')->all();
+        $empleados = $this->empleados($planilla)->keyBy('id');
         $turnos = Turno::all()->keyBy('id');
         $inicio = $planilla->inicioDelMes();
         $fin = $planilla->finDelMes();
         $registros = [];
 
         foreach ($turnosPorEmpleado as $empleadoId => $dias) {
-            if (! in_array((int) $empleadoId, $empleadosValidos, true)) {
+            if (! $empleados->has((int) $empleadoId)) {
                 throw ValidationException::withMessages(['turnos' => 'Uno de los empleados no pertenece a esta planilla.']);
             }
 
-            foreach ((array) $dias as $fecha => $turnoId) {
-                if ($turnoId === null || $turnoId === '') {
+            $delEmpleado = [];
+
+            foreach ((array) $dias as $fecha => $turnosDelDia) {
+                $turnosDelDia = array_unique(array_filter(array_map('strval', (array) $turnosDelDia), fn (string $id): bool => $id !== ''));
+                if ($turnosDelDia === []) {
                     continue;
                 }
 
@@ -96,16 +100,21 @@ class PlanillaTurnosService
                     throw ValidationException::withMessages(['turnos' => "El día {$fecha} no pertenece al mes de la planilla."]);
                 }
 
-                if (! $turnos->has((int) $turnoId)) {
-                    throw ValidationException::withMessages(['turnos' => 'Uno de los turnos seleccionados no existe.']);
-                }
+                foreach ($turnosDelDia as $turnoId) {
+                    if (! $turnos->has((int) $turnoId)) {
+                        throw ValidationException::withMessages(['turnos' => 'Uno de los turnos seleccionados no existe.']);
+                    }
 
-                $registros[] = [
-                    'empleado_id' => (int) $empleadoId,
-                    'turno_id' => (int) $turnoId,
-                    'fecha' => $dia->toDateString(),
-                ];
+                    $delEmpleado[] = ['turno' => $turnos[(int) $turnoId], 'dia' => $dia];
+                    $registros[] = [
+                        'empleado_id' => (int) $empleadoId,
+                        'turno_id' => (int) $turnoId,
+                        'fecha' => $dia->toDateString(),
+                    ];
+                }
             }
+
+            $this->validarCruces($empleados[(int) $empleadoId]->nombre_corto, $delEmpleado);
         }
 
         DB::transaction(function () use ($planilla, $registros) {
@@ -121,31 +130,57 @@ class PlanillaTurnosService
 
     /**
      * Convierte la programación por turno (filas = turnos, en cada día uno o varios operarios)
-     * al formato por empleado de guardar(). Un operario no puede quedar en dos turnos el mismo día.
+     * al formato por empleado de guardar(), que valida los cruces de horario.
      *
      * @param  array<string, array<int|string, list<int|string>>>  $programacion  Y-m-d => [turno_id => [empleado_id, ...]]
-     * @return array<int, array<string, int>> empleado_id => [Y-m-d => turno_id]
+     * @return array<int, array<string, list<int>>> empleado_id => [Y-m-d => [turno_id, ...]]
      */
-    public function desdeProgramacion(PlanillaTurno $planilla, array $programacion): array
+    public function desdeProgramacion(array $programacion): array
     {
-        $nombres = $this->empleados($planilla)->pluck('nombre_corto', 'id');
         $porEmpleado = [];
 
         foreach ($programacion as $fecha => $turnos) {
             foreach ((array) $turnos as $turnoId => $empleados) {
                 foreach (array_unique(array_map('intval', (array) $empleados)) as $empleadoId) {
-                    if (isset($porEmpleado[$empleadoId][$fecha])) {
-                        $dia = CarbonImmutable::createFromFormat('!Y-m-d', (string) $fecha);
-                        throw ValidationException::withMessages([
-                            'turnos' => ($nombres[$empleadoId] ?? 'Un operario').' quedó en dos turnos el '.($dia ? $dia->format('d/m') : $fecha).'.',
-                        ]);
-                    }
-                    $porEmpleado[$empleadoId][(string) $fecha] = (int) $turnoId;
+                    $porEmpleado[$empleadoId][(string) $fecha][] = (int) $turnoId;
                 }
             }
         }
 
         return $porEmpleado;
+    }
+
+    /**
+     * Bloquea dos turnos del mismo empleado cuyos horarios se crucen (también el de la noche
+     * anterior que termina en la mañana). Turnos que solo se tocan (uno termina cuando el otro
+     * empieza) sí se permiten.
+     *
+     * @param  list<array{turno: Turno, dia: CarbonImmutable}>  $programados
+     */
+    private function validarCruces(string $empleado, array $programados): void
+    {
+        $intervalos = array_map(function (array $programado): array {
+            $inicio = intdiv($programado['dia']->getTimestamp(), 60) + $programado['turno']->minutoInicio();
+
+            return $programado + ['inicio' => $inicio, 'fin' => $inicio + $programado['turno']->duracionEnMinutos()];
+        }, $programados);
+        usort($intervalos, fn (array $a, array $b): int => $a['inicio'] <=> $b['inicio']);
+
+        // El que termina más tarde de los ya revisados: si el siguiente empieza antes, se cruzan.
+        $anterior = null;
+
+        foreach ($intervalos as $actual) {
+            if ($anterior !== null && $actual['inicio'] < $anterior['fin']) {
+                throw ValidationException::withMessages([
+                    'turnos' => "{$empleado} ya está en el turno {$anterior['turno']->nombre} del {$anterior['dia']->format('d/m')}: "
+                        ."no se puede programar en {$actual['turno']->nombre} del {$actual['dia']->format('d/m')} porque los horarios se cruzan.",
+                ]);
+            }
+
+            if ($anterior === null || $actual['fin'] > $anterior['fin']) {
+                $anterior = $actual;
+            }
+        }
     }
 
     /**
@@ -170,13 +205,13 @@ class PlanillaTurnosService
     }
 
     /**
-     * Resumen por empleado: turnos por día, horas por semana y totales y valores del mes. Las semanas
-     * que empiezan o terminan en otro mes suman también los turnos de esos días programados en la
+     * Resumen por empleado: turnos por día (uno o varios, por hora de inicio), horas por semana y
+     * totales y valores del mes. Las semanas que empiezan o terminan en otro mes suman también los turnos de esos días programados en la
      * planilla del mes vecino ("fuera"), para que el total de la semana sea completo.
      *
      * @return array<int, array{
-     *     dias: array<string, AsignacionTurno>,
-     *     fuera: array<string, AsignacionTurno>,
+     *     dias: array<string, list<AsignacionTurno>>,
+     *     fuera: array<string, list<AsignacionTurno>>,
      *     semanas: list<float>,
      *     horas_trabajadas: float,
      *     horas_nocturnas: float,
@@ -189,7 +224,7 @@ class PlanillaTurnosService
     {
         $semanas = $this->semanas($planilla);
         $parametros = ParametroLiquidacion::orderByDesc('vigente_desde')->get();
-        $asignaciones = $planilla->asignaciones()->with('turno')->get()->groupBy('empleado_id');
+        $asignaciones = $this->ordenarPorHora($planilla->asignaciones()->with('turno')->get())->groupBy('empleado_id');
         $diasFuera = collect($semanas)->flatten()
             ->reject(fn (CarbonImmutable $dia): bool => $dia->month === $planilla->mes)
             ->map(fn (CarbonImmutable $dia): string => $dia->toDateString())->values()->all();
@@ -201,13 +236,15 @@ class PlanillaTurnosService
                     $query->orWhereDate('fecha', $dia);
                 }
             })
-            ->get()
-            ->groupBy('empleado_id');
+            ->get();
+        $deOtrasPlanillas = $this->ordenarPorHora($deOtrasPlanillas)->groupBy('empleado_id');
         $resumen = [];
 
         foreach ($this->empleados($planilla) as $empleado) {
             $dias = [];
-            $fuera = $deOtrasPlanillas->get($empleado->id, collect())->keyBy(fn (AsignacionTurno $asignacion): string => $asignacion->fecha->toDateString())->all();
+            $fuera = $deOtrasPlanillas->get($empleado->id, collect())
+                ->groupBy(fn (AsignacionTurno $asignacion): string => $asignacion->fecha->toDateString())
+                ->map(fn (Collection $delDia): array => $delDia->values()->all())->all();
             $fila = [
                 'dias' => [],
                 'fuera' => $fuera,
@@ -220,7 +257,7 @@ class PlanillaTurnosService
             ];
 
             foreach ($asignaciones->get($empleado->id, collect()) as $asignacion) {
-                $dias[$asignacion->fecha->toDateString()] = $asignacion;
+                $dias[$asignacion->fecha->toDateString()][] = $asignacion;
                 $vigencia = $this->vigenciaEn($parametros, $asignacion->fecha);
 
                 $fila['horas_trabajadas'] += $asignacion->horas_trabajadas;
@@ -232,8 +269,9 @@ class PlanillaTurnosService
 
             foreach ($semanas as $indice => $semana) {
                 foreach ($semana as $dia) {
-                    $asignacion = $dias[$dia->toDateString()] ?? $fuera[$dia->toDateString()] ?? null;
-                    $fila['semanas'][$indice] += $asignacion?->horas_trabajadas ?? 0;
+                    foreach ($dias[$dia->toDateString()] ?? $fuera[$dia->toDateString()] ?? [] as $asignacion) {
+                        $fila['semanas'][$indice] += $asignacion->horas_trabajadas;
+                    }
                 }
             }
 
@@ -242,6 +280,15 @@ class PlanillaTurnosService
         }
 
         return $resumen;
+    }
+
+    /**
+     * @param  Collection<int, AsignacionTurno>  $asignaciones
+     * @return Collection<int, AsignacionTurno>
+     */
+    private function ordenarPorHora(Collection $asignaciones): Collection
+    {
+        return $asignaciones->sortBy(fn (AsignacionTurno $asignacion): string => $asignacion->fecha->toDateString().' '.$asignacion->turno->hora_inicio)->values();
     }
 
     /**

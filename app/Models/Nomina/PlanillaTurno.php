@@ -23,12 +23,14 @@ class PlanillaTurno extends Model
         'anio',
         'mes',
         'estado',
+        'horarios',
         'observaciones',
     ];
 
     protected $casts = [
         'anio' => 'integer',
         'mes' => 'integer',
+        'horarios' => 'array',
     ];
 
     public function asignaciones(): HasMany

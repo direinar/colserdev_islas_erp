@@ -159,10 +159,10 @@
                                 @foreach ($semana as $dia)
                                     @if ($dia->month !== $planilla->mes)
                                         <td class="dia-fuera" colspan="3"></td>
-                                    @elseif ($asignacion = $resumen[$empleado->id]['dias'][$dia->toDateString()] ?? null)
-                                        <td style="background-color: {{ $asignacion->turno->color }}">{{ $asignacion->turno->nombre }}</td>
-                                        <td>{{ $horas($asignacion->horas_nocturnas) }}</td>
-                                        <td>{{ $horas($asignacion->horas_festivas) }}</td>
+                                    @elseif (($delDia = collect($resumen[$empleado->id]['dias'][$dia->toDateString()] ?? []))->isNotEmpty())
+                                        <td style="background-color: {{ $delDia->first()->turno->color }}">{!! $delDia->map(fn ($asignacion) => e($asignacion->turno->nombre))->implode('<br>') !!}</td>
+                                        <td>{{ $horas((float) $delDia->sum('horas_nocturnas')) }}</td>
+                                        <td>{{ $horas((float) $delDia->sum('horas_festivas')) }}</td>
                                     @else
                                         <td class="text-muted">—</td>
                                         <td></td>

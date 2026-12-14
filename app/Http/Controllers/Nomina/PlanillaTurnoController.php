@@ -9,6 +9,7 @@ use App\Services\Nomina\PlanillaTurnosService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 
 class PlanillaTurnoController extends Controller
@@ -74,7 +75,12 @@ class PlanillaTurnoController extends Controller
         }
 
         $resumen = $this->planillas->resumen($planillas_turno);
-        $asignados = collect($resumen)->flatMap(fn (array $fila) => collect($fila['dias'])->pluck('turno_id'))->unique();
+        $asignados = collect($resumen)->flatMap(fn (array $fila) => collect($fila['dias'])->flatten(1)->pluck('turno_id'))->unique()->values();
+        $turnos = Turno::query()
+            ->where('activo', true)
+            ->orWhereIn('id', $asignados)
+            ->orderBy('hora_inicio')
+            ->get();
 
         return view('nomina.planillas-turnos.edit', [
             'planilla' => $planillas_turno,
@@ -83,11 +89,8 @@ class PlanillaTurnoController extends Controller
             'empleados' => $this->planillas->empleados($planillas_turno),
             'resumen' => $resumen,
             'festivos' => $this->planillas->festivosDelPeriodo($planillas_turno),
-            'turnos' => Turno::query()
-                ->where('activo', true)
-                ->orWhereIn('id', $asignados)
-                ->orderBy('hora_inicio')
-                ->get(),
+            'turnos' => $turnos,
+            'horarios' => $this->horariosDeLaPlanilla($planillas_turno, $turnos, $asignados->all()),
         ]);
     }
 
@@ -103,19 +106,44 @@ class PlanillaTurnoController extends Controller
             'vista' => ['nullable', Rule::in(['turnos', 'empleados'])],
             'turnos' => ['nullable', 'array'],
             'programacion' => ['nullable', 'array'],
+            'horarios' => ['nullable', 'array'],
+            'horarios.*' => ['integer', Rule::exists('nomina_turnos', 'id')],
             'observaciones' => ['nullable', 'string', 'max:2000'],
         ]);
         $vista = $validated['vista'] ?? 'empleados';
 
         $turnos = $vista === 'turnos'
-            ? $this->planillas->desdeProgramacion($planillas_turno, $validated['programacion'] ?? [])
+            ? $this->planillas->desdeProgramacion($validated['programacion'] ?? [])
             : ($validated['turnos'] ?? []);
         $this->planillas->guardar($planillas_turno, $turnos);
         $planillas_turno->update(['observaciones' => $validated['observaciones'] ?? null]);
+        if ($vista === 'turnos') {
+            $planillas_turno->update(['horarios' => array_values(array_unique(array_map('intval', $validated['horarios'] ?? [])))]);
+        }
 
         return redirect()
             ->route('nomina.planillas-turnos.edit', [$planillas_turno, 'vista' => $vista])
             ->with('success', 'Turnos guardados y horas recalculadas.');
+    }
+
+    /**
+     * Horarios (turnos del catálogo) que se muestran como filas en «Por turno»: los que se llamaron
+     * a la planilla más los que ya tienen operarios. Una planilla que nunca eligió horarios muestra
+     * todos los activos.
+     *
+     * @param  Collection<int, Turno>  $turnos
+     * @param  list<int>  $asignados
+     * @return list<int>
+     */
+    private function horariosDeLaPlanilla(PlanillaTurno $planilla, Collection $turnos, array $asignados): array
+    {
+        $elegidos = $planilla->horarios === null
+            ? $turnos->where('activo', true)->pluck('id')->all()
+            : array_map('intval', $planilla->horarios);
+
+        return $turnos->pluck('id')
+            ->filter(fn (int $id): bool => in_array($id, $elegidos, true) || in_array($id, $asignados, true))
+            ->values()->all();
     }
 
     /**
