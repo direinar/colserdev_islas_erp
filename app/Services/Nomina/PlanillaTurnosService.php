@@ -312,6 +312,55 @@ class PlanillaTurnosService
     }
 
     /**
+     * Horas extra por el exceso de horas trabajadas en la semana (domingo a sábado) sobre la jornada
+     * de los parámetros. Cada semana se paga en el periodo que contiene su sábado (así no se paga dos
+     * veces la que cruza de mes) y suma los turnos de todos sus días, aunque sean del mes vecino. El
+     * exceso son las últimas horas de la semana: se reparte en diurnas y nocturnas según los turnos
+     * más recientes.
+     *
+     * @return array<int, array{horas_extra_diurna: float, horas_extra_nocturna: float}>
+     */
+    public function horasExtra(PlanillaTurno $planilla, CarbonImmutable $desde, CarbonImmutable $hasta): array
+    {
+        $jornadas = $this->jornadaPorSemana($planilla);
+        $extras = [];
+
+        foreach ($this->semanas($planilla) as $indice => $semana) {
+            $jornada = $jornadas[$indice] ?? null;
+            if ($jornada === null || $semana[6]->lt($desde) || $semana[6]->gt($hasta)) {
+                continue;
+            }
+
+            $porEmpleado = AsignacionTurno::query()->with('turno')
+                ->whereDate('fecha', '>=', $semana[0]->toDateString())
+                ->whereDate('fecha', '<=', $semana[6]->toDateString())
+                ->get()
+                ->groupBy('empleado_id');
+
+            foreach ($porEmpleado as $empleadoId => $asignaciones) {
+                $resto = (float) $asignaciones->sum('horas_trabajadas') - $jornada;
+                $recientes = $this->ordenarPorHora($asignaciones)->reverse();
+
+                foreach ($recientes as $asignacion) {
+                    if ($resto <= 0 || $asignacion->horas_trabajadas <= 0) {
+                        continue;
+                    }
+                    $tomadas = min($resto, $asignacion->horas_trabajadas);
+                    $nocturnas = $tomadas * $asignacion->horas_nocturnas / $asignacion->horas_trabajadas;
+                    $extras[$empleadoId]['horas_extra_nocturna'] = ($extras[$empleadoId]['horas_extra_nocturna'] ?? 0) + $nocturnas;
+                    $extras[$empleadoId]['horas_extra_diurna'] = ($extras[$empleadoId]['horas_extra_diurna'] ?? 0) + $tomadas - $nocturnas;
+                    $resto -= $tomadas;
+                }
+            }
+        }
+
+        return array_map(fn (array $fila): array => [
+            'horas_extra_diurna' => round($fila['horas_extra_diurna'], 2),
+            'horas_extra_nocturna' => round($fila['horas_extra_nocturna'], 2),
+        ], $extras);
+    }
+
+    /**
      * Jornada semanal máxima vigente al iniciar cada semana (para resaltar los excesos).
      *
      * @return list<int|null>

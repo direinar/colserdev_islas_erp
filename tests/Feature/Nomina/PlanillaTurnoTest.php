@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Nomina\PlanillaTurnoController;
 use App\Models\Nomina\Empleado;
 use App\Models\Nomina\Festivo;
 use App\Models\Nomina\LiquidacionNomina;
@@ -294,4 +295,20 @@ test('una planilla cerrada se reabre o se anula mientras la nomina del mes no es
     $nomina->update(['estado' => LiquidacionNomina::ESTADO_ANULADA]);
     $this->actingAs($this->admin)->delete(route('nomina.planillas-turnos.destroy', $planilla))->assertSessionHas('success');
     expect($planilla->fresh())->toBeNull();
+});
+
+test('la planilla se comparte con los empleados con un enlace firmado de solo consulta', function () {
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+    $rosa = Empleado::factory()->create(['nombre_corto' => 'ROSA']);
+    app(PlanillaTurnosService::class)->guardar($planilla, [$rosa->id => ['2026-11-03' => $this->noche->id]]);
+
+    $enlace = $this->actingAs($this->admin)->get(route('nomina.planillas-turnos.show', $planilla))
+        ->assertOk()->assertSee('Compartir con los empleados')->viewData('enlaceCompartido');
+    auth()->logout();
+
+    $this->get($enlace)->assertOk()->assertSee('Planilla de turnos · NOVIEMBRE 2026')->assertSeeInOrder(['ROSA', 'Descanso', '10PM-6AM'])
+        ->assertDontSee('Programar');
+    $this->get(route('planillas-turnos.compartida', $planilla))->assertForbidden();
+    $this->travel(PlanillaTurnoController::DIAS_ENLACE_COMPARTIDO + 1)->days();
+    $this->get($enlace)->assertForbidden();
 });

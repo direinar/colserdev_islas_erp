@@ -129,4 +129,21 @@ class ParametroLiquidacion extends Model
     {
         return $this->valorHoraOrdinaria() * (float) $this->porcentaje_recargo_festivo / 100;
     }
+
+    /**
+     * Valor de la hora extra diurna: la hora ordinaria más su recargo (125%).
+     */
+    public function valorHoraExtraDiurna(): float
+    {
+        return $this->valorHoraOrdinaria() * (1 + (float) $this->porcentaje_extra_diurna / 100);
+    }
+
+    /**
+     * Valor de la hora extra nocturna: la hora ordinaria más su recargo (175%). Ya incluye lo
+     * nocturno, por eso esas horas no se pagan además como recargo nocturno.
+     */
+    public function valorHoraExtraNocturna(): float
+    {
+        return $this->valorHoraOrdinaria() * (1 + (float) $this->porcentaje_extra_nocturna / 100);
+    }
 }

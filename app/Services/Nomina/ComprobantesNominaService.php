@@ -105,7 +105,7 @@ class ComprobantesNominaService
             'credito' => array_sum(array_column($lineas, 'credito')),
             'ajustado' => collect($lineas)->contains('ajustado', true),
             'banco_id' => $registro?->banco_id,
-            'pagos' => $registro?->pagos ?: [['medio' => (string) ($registro?->banco_id ?? ''), 'valor' => null]],
+            'pagos' => $registro?->pagos ?: $this->pagosSugeridos($tipo, $origen, $registro?->banco_id),
             'bancos' => Banco::query()->orderBy('name')->get(),
         ];
     }
@@ -119,12 +119,8 @@ class ComprobantesNominaService
      */
     public function guardarAjustes(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen, array $pagos, array $valores, ?int $usuarioId): void
     {
-        $pagos = array_values(array_map(fn (array $pago): array => [
-            'medio' => (string) $pago['medio'],
-            'valor' => ($pago['valor'] ?? '') === '' || $pago['valor'] === null ? null : round((float) $pago['valor']),
-        ], array_filter($pagos, fn (array $pago): bool => ($pago['medio'] ?? '') !== '')));
-        $bancoId = collect($pagos)->first(fn (array $pago): bool => $pago['medio'] !== self::EFECTIVO)['medio'] ?? null;
-        $banco = $bancoId ? Banco::query()->find((int) $bancoId) : null;
+        $pagos = $this->normalizarPagos($pagos);
+        $banco = $this->primerBanco($pagos);
         $ajustes = [];
 
         foreach ($this->calculadas($tipo, $origen, $banco) as $linea) {
@@ -142,6 +138,160 @@ class ComprobantesNominaService
             ['tipo' => $tipo, 'referencia' => $this->referencia($tipo, $origen)],
             ['banco_id' => $banco?->id, 'pagos' => $pagos ?: null, 'valores' => $ajustes ?: null, 'user_id' => $usuarioId],
         );
+    }
+
+    /**
+     * Forma de pago de la nómina definida por el administrador: bancos de la empresa y/o efectivo con su
+     * valor, sin relación con las cuentas de los empleados. Se guarda como los pagos del comprobante
+     * que paga el neto (nómina o prestaciones) y no cambia sus cifras ajustadas.
+     *
+     * @param  list<array{medio: string, valor: mixed}>  $pagos  medio = id del banco o «efectivo»
+     */
+    public function guardarPagos(LiquidacionNomina $liquidacion, array $pagos, ?int $usuarioId): void
+    {
+        $pagos = $this->normalizarPagos($pagos);
+
+        ComprobanteNomina::query()->updateOrCreate(
+            ['tipo' => $this->tipoDelPago($liquidacion), 'referencia' => $this->referencia($this->tipoDelPago($liquidacion), $liquidacion)],
+            ['banco_id' => $this->primerBanco($pagos)?->id, 'pagos' => $pagos ?: null, 'user_id' => $usuarioId],
+        );
+    }
+
+    /**
+     * Comprobante donde se paga el neto de la nómina.
+     */
+    public function tipoDelPago(LiquidacionNomina $liquidacion): string
+    {
+        return $liquidacion->esDeSueldos() ? 'nomina' : 'prestaciones';
+    }
+
+    /**
+     * Forma de pago de la nómina: los pagos (los guardados o los sugeridos por el medio de pago de los
+     * empleados), el valor de cada uno según el comprobante y la diferencia con el neto.
+     *
+     * @return array{tipo: string, definida: bool, pagos: list<array{medio: string, valor: ?float}>, detalle: list<array{medio: string, efectivo: bool, valor: float}>, total: float, neto: float, diferencia: float, bancos: Collection<int, Banco>}
+     */
+    public function formaDePago(LiquidacionNomina $liquidacion): array
+    {
+        $tipo = $this->tipoDelPago($liquidacion);
+        $comprobante = $this->generar($tipo, $liquidacion);
+        $detalle = collect($comprobante['lineas'])
+            ->filter(fn (array $linea): bool => str_starts_with($linea['clave'], 'neto_'))
+            ->map(fn (array $linea): array => [
+                'medio' => str_contains($linea['concepto'], 'EFECTIVO') ? 'Efectivo (caja)' : $linea['tercero'],
+                'efectivo' => str_contains($linea['concepto'], 'EFECTIVO'),
+                'valor' => $linea['credito'] - $linea['debito'],
+            ])->values()->all();
+        $total = array_sum(array_column($detalle, 'valor'));
+        $neto = (float) $this->filas($liquidacion)->sum('neto_pagar');
+
+        return [
+            'tipo' => $tipo,
+            'definida' => (bool) $this->registro($tipo, $liquidacion)?->pagos,
+            'pagos' => $comprobante['pagos'],
+            'detalle' => $detalle,
+            'total' => $total,
+            'neto' => $neto,
+            'diferencia' => $total - $neto,
+            'bancos' => $comprobante['bancos'],
+        ];
+    }
+
+    /**
+     * Nómina acumulada: los comprobantes de varias nóminas del mes en uno por tipo. Las líneas de la
+     * misma cuenta, tercero y concepto se suman (débitos y créditos por separado) y el texto nombra
+     * todas las nóminas.
+     *
+     * @param  Collection<int, LiquidacionNomina>  $liquidaciones
+     * @return list<array{tipo: string, titulo: string, lineas: list<array<string, mixed>>, debito: float, credito: float}>
+     */
+    public function acumulados(Collection $liquidaciones): array
+    {
+        $numeros = 'NÓMINAS No. '.$liquidaciones->pluck('id')->implode(' Y ');
+        $porTipo = [];
+
+        foreach ($liquidaciones as $liquidacion) {
+            foreach ($this->tiposDeNomina($liquidacion) as $tipo) {
+                foreach ($this->generar($tipo, $liquidacion)['lineas'] as $linea) {
+                    $concepto = preg_replace('/NÓMINA No\. \d+/u', $numeros, $linea['concepto']);
+                    $clave = implode('|', [$linea['cuenta'], $linea['tercero'], $linea['identificacion'], $concepto]);
+                    $porTipo[$tipo][$clave] ??= ['cuenta' => $linea['cuenta'], 'concepto' => $concepto, 'tercero' => $linea['tercero'], 'identificacion' => $linea['identificacion'], 'debito' => 0.0, 'credito' => 0.0];
+                    $porTipo[$tipo][$clave]['debito'] += $linea['debito'];
+                    $porTipo[$tipo][$clave]['credito'] += $linea['credito'];
+                }
+            }
+        }
+
+        return collect($porTipo)->map(fn (array $lineas, string $tipo): array => [
+            'tipo' => $tipo,
+            'titulo' => self::TIPOS[$tipo].' ACUMULADA',
+            'lineas' => array_values($lineas),
+            'debito' => array_sum(array_column($lineas, 'debito')),
+            'credito' => array_sum(array_column($lineas, 'credito')),
+        ])->values()->all();
+    }
+
+    /**
+     * Forma de pago de varias nóminas juntas: el valor de cada banco o del efectivo sumado.
+     *
+     * @param  Collection<int, LiquidacionNomina>  $liquidaciones
+     * @return array{detalle: list<array{medio: string, efectivo: bool, valor: float}>, total: float, neto: float, diferencia: float}
+     */
+    public function formaDePagoAcumulada(Collection $liquidaciones): array
+    {
+        $formas = $liquidaciones->map(fn (LiquidacionNomina $liquidacion): array => $this->formaDePago($liquidacion));
+        $detalle = $formas->flatMap(fn (array $forma): array => $forma['detalle'])
+            ->groupBy('medio')
+            ->map(fn (Collection $pagos, string $medio): array => ['medio' => $medio, 'efectivo' => (bool) $pagos->first()['efectivo'], 'valor' => (float) $pagos->sum('valor')])
+            ->values()
+            ->all();
+
+        return [
+            'detalle' => $detalle,
+            'total' => (float) $formas->sum('total'),
+            'neto' => (float) $formas->sum('neto'),
+            'diferencia' => (float) $formas->sum('diferencia'),
+        ];
+    }
+
+    /**
+     * Pagos que se proponen mientras no se guarden: en la nómina, el efectivo de los empleados que cobran
+     * en efectivo y el resto al banco; en los demás comprobantes, el banco elegido.
+     *
+     * @return list<array{medio: string, valor: ?float}>
+     */
+    private function pagosSugeridos(string $tipo, LiquidacionNomina|LiquidacionContrato|int $origen, ?int $bancoId): array
+    {
+        $banco = ['medio' => (string) ($bancoId ?? ''), 'valor' => null];
+        if (! $origen instanceof LiquidacionNomina || ! in_array($tipo, ['nomina', 'prestaciones'], true)) {
+            return [$banco];
+        }
+
+        $efectivo = (float) $this->filas($origen)->where('medio_pago', 'Efectivo')->sum('neto_pagar');
+
+        return $efectivo > 0 ? [['medio' => self::EFECTIVO, 'valor' => round($efectivo)], $banco] : [$banco];
+    }
+
+    /**
+     * @param  list<array{medio?: mixed, valor?: mixed}>  $pagos
+     * @return list<array{medio: string, valor: ?float}>
+     */
+    private function normalizarPagos(array $pagos): array
+    {
+        return array_values(array_map(fn (array $pago): array => [
+            'medio' => (string) $pago['medio'],
+            'valor' => ($pago['valor'] ?? '') === '' || $pago['valor'] === null ? null : round((float) $pago['valor']),
+        ], array_filter($pagos, fn (array $pago): bool => ($pago['medio'] ?? '') !== '')));
+    }
+
+    /**
+     * @param  list<array{medio: string, valor: ?float}>  $pagos
+     */
+    private function primerBanco(array $pagos): ?Banco
+    {
+        $bancoId = collect($pagos)->first(fn (array $pago): bool => $pago['medio'] !== self::EFECTIVO)['medio'] ?? null;
+
+        return $bancoId ? Banco::query()->find((int) $bancoId) : null;
     }
 
     /**
@@ -368,13 +518,15 @@ class ComprobantesNominaService
     }
 
     /**
-     * Neto pagado por forma de pago, en total y no por empleado: bancos (cuadra el comprobante) y efectivo.
+     * Neto pagado en total y no por empleado: bancos (cuadra el comprobante) y efectivo.
      *
      * @return list<array<string, mixed>>
      */
     private function pagos(LiquidacionNomina $liquidacion, ?Banco $banco, string $concepto): array
     {
-        $efectivo = (float) $this->filas($liquidacion)->where('medio_pago', 'Efectivo')->sum('neto_pagar');
+        // Con la forma de pago definida todo el neto se reparte en sus pagos; si no, el efectivo sale de los empleados.
+        $definida = (bool) $this->registro($this->tipoDelPago($liquidacion), $liquidacion)?->pagos;
+        $efectivo = $definida ? 0.0 : (float) $this->filas($liquidacion)->where('medio_pago', 'Efectivo')->sum('neto_pagar');
 
         return [
             $this->linea('neto_efectivo', 'efectivo', $concepto.' - EFECTIVO', $efectivo, 'GENERAL'),

@@ -26,3 +26,11 @@ NominaLiquidacionService replica la hoja NOMINA: básico = sueldo/30×días; vac
 - Comprobantes: nomina_comprobantes.pagos = [{medio: id del banco o "efectivo", valor|null}] reparte la línea del banco (repartirPagos); el pago sin valor lleva el resto (solo uno). Sin pagos queda la línea del banco elegido (banco_id).
 - Planilla de turnos: se reabre y se anula (elimina) aunque esté cerrada, salvo que la nómina de sueldos del mes esté cerrada (para anular).
 - Empleado: fecha_ingreso es la inicial (cuenta para prestaciones); fecha_ultima_renovacion solo informa y controla vencimientos.
+
+## Tercera revisión (16/12/2026): ausencias, horas extra, forma de pago, base, compartir y acumular
+- Ausencias (nomina_ausencias: incapacidad, suspensión, permiso y licencia no remunerados; sin cruces por empleado) restan días: diasSugeridos de la nómina, prima, consolidación, liquidación de contrato (dias_ausencia = las del año) y vacaciones pendientes (Empleado::diasAusente).
+- Horas extra = exceso semanal (domingo-sábado) sobre horas_semanales vigente; cada semana se paga en el periodo que contiene su SÁBADO y suma turnos de todos sus días. El exceso son las últimas horas de la semana, partidas en diurnas/nocturnas según esos turnos (PlanillaTurnosService::horasExtra). Valor = hora ordinaria × (1 + % extra). La extra nocturna ya paga lo nocturno: traerRecargos la resta de horas_nocturnas. Entran a base de aportes, totalRecargos e ingreso salarial.
+- La forma de pago de la nómina es de la empresa: se guarda como pagos del comprobante que paga el neto (nomina o prestaciones; guardarPagos). Con pagos guardados no hay línea de efectivo por empleados; sin guardar se proponen el efectivo de los empleados en efectivo y el resto al banco. El medio por empleado solo informa (abono/PCE).
+- La base de liquidación muestra sus cifras (detalleBaseLiquidacion): nómina, días, básico, recargos y extras, auxilio, ingreso, llevado a 30.
+- La planilla se comparte con URL::temporarySignedRoute (planillas-turnos.compartida, fuera de auth, 90 días); siempre muestra la programación vigente.
+- Nómina acumulada (nominas/acumulada?ids[]=): dos o más del mismo mes, no anuladas; comprobantes sumados por tipo, cuenta, tercero y concepto (acumulados) y forma de pago sumada. No guarda nada.

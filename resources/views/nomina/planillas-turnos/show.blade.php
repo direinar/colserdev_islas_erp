@@ -28,38 +28,17 @@
             <div class="alert alert-danger d-print-none">{{ session('error') }}</div>
         @endif
 
-        @foreach ($semanas as $indice => $semana)
-            <div class="table-responsive">
-                <table class="table table-bordered table-sm planilla-semana mb-3">
-                    <thead class="table-light">
-                        <tr>
-                            <th class="col-empleado">Semana {{ $indice + 1 }}</th>
-                            @foreach ($semana as $dia)
-                                <th class="{{ $dia->month !== $planilla->mes ? 'dia-fuera' : ($dia->isSunday() || in_array($dia->toDateString(), $festivos, true) ? 'dia-festivo' : '') }}">
-                                    {{ mb_strtoupper($dia->locale('es')->dayName) }} {{ $dia->day }}
-                                </th>
-                            @endforeach
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @foreach ($empleados as $empleado)
-                            <tr>
-                                <td class="col-empleado">{{ $empleado->nombre_corto }}</td>
-                                @foreach ($semana as $dia)
-                                    @if ($dia->month !== $planilla->mes)
-                                        <td class="dia-fuera"></td>
-                                    @elseif ($delDia = $resumen[$empleado->id]['dias'][$dia->toDateString()] ?? null)
-                                        <td style="background-color: {{ $delDia[0]->turno->color }}">{!! collect($delDia)->map(fn ($asignacion) => e($asignacion->turno->nombre))->implode('<br>') !!}</td>
-                                    @else
-                                        <td class="text-muted">Descanso</td>
-                                    @endif
-                                @endforeach
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
+        <div class="card mb-3 d-print-none" id="compartir-planilla">
+            <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+                <span class="fw-semibold"><i class="bi bi-share" aria-hidden="true"></i> Compartir con los empleados</span>
+                <input type="text" class="form-control form-control-sm" style="max-width: 32rem;" value="{{ $enlaceCompartido }}" readonly aria-label="Enlace de la planilla para los empleados" id="enlace-compartido">
+                <button type="button" class="btn btn-sm btn-outline-primary" onclick="navigator.clipboard.writeText(document.getElementById('enlace-compartido').value).then(() => { this.textContent = 'Copiado'; })">Copiar enlace</button>
+                <a class="btn btn-sm btn-outline-success" target="_blank" rel="noopener" href="https://wa.me/?text={{ rawurlencode('Planilla de turnos '.$planilla->nombreDelMes().': '.$enlaceCompartido) }}"><i class="bi bi-whatsapp" aria-hidden="true"></i> WhatsApp</a>
+                <span class="small text-muted">Solo consulta, sin iniciar sesión; el enlace vence en {{ \App\Http\Controllers\Nomina\PlanillaTurnoController::DIAS_ENLACE_COMPARTIDO }} días y siempre muestra la programación vigente.</span>
             </div>
-        @endforeach
+        </div>
+
+        @include('nomina.planillas-turnos.semanas')
 
         @if ($planilla->observaciones)
             <p><strong>Observaciones:</strong> {{ $planilla->observaciones }}</p>

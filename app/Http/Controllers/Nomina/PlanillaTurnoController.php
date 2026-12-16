@@ -11,10 +11,16 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
 
 class PlanillaTurnoController extends Controller
 {
+    /**
+     * Vigencia del enlace con el que se comparte la planilla con los empleados.
+     */
+    public const DIAS_ENLACE_COMPARTIDO = 90;
+
     public function __construct(private PlanillaTurnosService $planillas) {}
 
     public function index(): View
@@ -61,6 +67,21 @@ class PlanillaTurnoController extends Controller
             'empleados' => $this->planillas->empleados($planillas_turno),
             'resumen' => $this->planillas->resumen($planillas_turno),
             'festivos' => $this->planillas->festivosDelPeriodo($planillas_turno),
+            'enlaceCompartido' => URL::temporarySignedRoute('planillas-turnos.compartida', now()->addDays(self::DIAS_ENLACE_COMPARTIDO), ['planilla' => $planillas_turno->id]),
+        ]);
+    }
+
+    /**
+     * Planilla de turnos para los empleados (enlace compartido): solo consulta y sin iniciar sesión.
+     */
+    public function compartida(PlanillaTurno $planilla): View
+    {
+        return view('nomina.planillas-turnos.compartida', [
+            'planilla' => $planilla,
+            'semanas' => $this->planillas->semanas($planilla),
+            'empleados' => $this->planillas->empleados($planilla),
+            'resumen' => $this->planillas->resumen($planilla),
+            'festivos' => $this->planillas->festivosDelPeriodo($planilla),
         ]);
     }
 

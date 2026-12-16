@@ -68,10 +68,16 @@
         </div>
     </div>
 
+    <form method="GET" action="{{ route('nomina.nominas.acumulada') }}" id="form-acumular" class="d-flex flex-wrap align-items-center gap-2 mb-2" data-sin-aviso>
+        <button type="submit" class="btn btn-sm btn-outline-primary"><i class="bi bi-collection" aria-hidden="true"></i> Acumular las nóminas marcadas</button>
+        <span class="small text-muted">Dos o más nóminas del mismo mes en una (p. ej. las dos quincenas, o la del mes con una de prestaciones), con su forma de pago y contabilidad.</span>
+    </form>
+
     <div class="table-responsive">
         <table class="table table-hover align-middle">
             <thead class="table-primary">
                 <tr>
+                    <th class="d-print-none" style="width: 2rem;"><span class="visually-hidden">Acumular</span></th>
                     <th>Mes</th>
                     <th>Nómina</th>
                     <th>Estado</th>
@@ -113,7 +119,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="7" class="text-center text-muted py-4">Aún no hay nóminas. Cree la del mes con el formulario de arriba.</td>
+                        <td colspan="8" class="text-center text-muted py-4">Aún no hay nóminas. Cree la del mes con el formulario de arriba.</td>
                     </tr>
                 @endforelse
             </tbody>

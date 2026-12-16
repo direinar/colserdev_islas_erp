@@ -209,3 +209,26 @@ test('controla vacaciones, dotacion y emite la certificacion laboral', function 
         ->assertOk()->assertDontSee('$1.750.905');
     $this->actingAs($this->admin)->get(route('nomina.empleados.certificacion', [$rosa, 'pdf' => 1]))->assertOk()->assertDownload();
 });
+
+test('muestra las cifras de las nominas que componen la base de liquidacion del contrato', function () {
+    $empleado = Empleado::factory()->create(['nombre_corto' => 'MICHAEL', 'fecha_ingreso' => '2025-12-01', 'salario_basico' => 1750905]);
+    nominaAprobada(2026, 6);
+    $julio = nominaAprobada(2026, 7);
+    $julio->empleados()->update(['dias_trabajados' => 15]);
+    app(NominaLiquidacionService::class)->recalcular($julio);
+
+    $detalle = app(PrestacionesSocialesService::class)->detalleBaseLiquidacion($empleado, CarbonImmutable::parse('2026-08-22'));
+    expect($detalle['filas'])->toHaveCount(2)
+        ->and(array_column($detalle['filas'], 'dias'))->toBe([30, 15])
+        // Julio con 15 días se lleva a 30 para no bajar el promedio.
+        ->and($detalle['filas'][1]['a_30_dias'])->toEqualWithDelta($detalle['filas'][1]['ingreso'] * 2, 0.01)
+        ->and($detalle['promedio'])->toBe(app(PrestacionesSocialesService::class)->salarioBaseLiquidacion($empleado, CarbonImmutable::parse('2026-08-22')));
+
+    $this->actingAs($this->admin)->get(route('nomina.liquidaciones-contrato.create', ['empleado' => $empleado->id, 'fecha_retiro' => '2026-08-22']))
+        ->assertOk()->assertSee('Cifras de la base de liquidación (2 nómina(s)');
+    $this->actingAs($this->admin)->post(route('nomina.liquidaciones-contrato.store'), [
+        'empleado_id' => $empleado->id, 'fecha_retiro' => '2026-08-22', 'motivo_retiro' => 'Renuncia voluntaria',
+    ])->assertSessionHasNoErrors();
+    $this->actingAs($this->admin)->get(route('nomina.liquidaciones-contrato.show', LiquidacionContrato::sole()))
+        ->assertOk()->assertSee('PROMEDIO (SALARIO BASE DE LIQUIDACIÓN)')->assertSee($julio->titulo());
+});

@@ -18,7 +18,9 @@
         ['VACACIONES', 'vacaciones', ''],
         ['RECARGO NOCTURNO ('.$porcentaje($parametros?->porcentaje_recargo_nocturno).')', 'recargo_nocturno', ''],
         ['RECARGO DOMINICAL Y FESTIVO ('.$porcentaje($parametros?->porcentaje_recargo_festivo).')', 'recargo_festivo', ''],
-        ['SUBTOTAL RECARGOS', fn ($fila) => $fila->recargo_nocturno + $fila->recargo_festivo, 'subtotal'],
+        ['HORAS EXTRA DIURNAS ('.$porcentaje($parametros?->porcentaje_extra_diurna).')', 'extra_diurna', ''],
+        ['HORAS EXTRA NOCTURNAS ('.$porcentaje($parametros?->porcentaje_extra_nocturna).')', 'extra_nocturna', ''],
+        ['SUBTOTAL RECARGOS Y HORAS EXTRA', fn ($fila) => $fila->totalRecargos(), 'subtotal'],
         ['BASE APORTES PARAFISCALES', 'base_aportes', 'subtotal'],
         ['AUXILIO DE TRANSPORTE', 'auxilio_transporte', ''],
         ['CESANTÍAS', 'cesantias', ''],
@@ -145,7 +147,7 @@
                 <button class="nav-link {{ $loop->first ? 'active' : '' }}" id="pestana-{{ $clave }}" data-bs-toggle="tab" data-bs-target="#panel-{{ $clave }}"
                     type="button" role="tab" aria-controls="panel-{{ $clave }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}">
                     <i class="bi bi-{{ $icono }}" aria-hidden="true"></i> {{ $nombre }}
-                    @if ($clave === 'pago' && round($formaPago['diferencia'], 2) != 0.0)
+                    @if ($clave === 'pago' && round($pagosNomina['diferencia'], 2) != 0.0)
                         <span class="badge text-bg-danger">!</span>
                     @endif
                 </button>
@@ -181,6 +183,8 @@
                                 <th class="text-center">VAC. DINERO (días)</th>
                                 <th class="text-center">H. NOCTURNAS</th>
                                 <th class="text-center">H. FESTIVAS</th>
+                                <th class="text-center" title="Exceso de la jornada semanal">H. EXTRA DIURNAS</th>
+                                <th class="text-center" title="Exceso de la jornada semanal">H. EXTRA NOCTURNAS</th>
                                 <th class="text-center">CESANTÍAS</th>
                                 <th class="text-center">INTERESES</th>
                                 <th class="text-center">PRIMA</th>
@@ -210,6 +214,8 @@
                                         <td><input type="number" class="form-control" name="{{ $nombre }}[dias_vacaciones_dinero]" value="{{ $fila->dias_vacaciones_dinero ?: '' }}" min="0" max="90" aria-label="Vacaciones en dinero"></td>
                                         <td><input type="number" class="form-control" name="{{ $nombre }}[horas_nocturnas]" value="{{ $fila->horas_nocturnas ?: '' }}" min="0" step="0.01" @disabled(! $fila->aplica_recargos) aria-label="Horas nocturnas"></td>
                                         <td><input type="number" class="form-control" name="{{ $nombre }}[horas_festivas]" value="{{ $fila->horas_festivas ?: '' }}" min="0" step="0.01" @disabled(! $fila->aplica_recargos) aria-label="Horas festivas"></td>
+                                        <td><input type="number" class="form-control" name="{{ $nombre }}[horas_extra_diurna]" value="{{ $fila->horas_extra_diurna ?: '' }}" min="0" step="0.01" aria-label="Horas extra diurnas"></td>
+                                        <td><input type="number" class="form-control" name="{{ $nombre }}[horas_extra_nocturna]" value="{{ $fila->horas_extra_nocturna ?: '' }}" min="0" step="0.01" aria-label="Horas extra nocturnas"></td>
                                         @foreach (['cesantias', 'intereses_cesantias', 'prima', 'anticipos', 'faltantes'] as $campo)
                                             <td><input type="number" class="form-control dinero" name="{{ $nombre }}[{{ $campo }}]" value="{{ $fila->{$campo} ? round($fila->{$campo}) : '' }}" min="0" step="1" aria-label="{{ $campo }}"></td>
                                         @endforeach
@@ -226,6 +232,8 @@
                                         <td class="num">{{ $fila->dias_vacaciones_dinero ?: '' }}</td>
                                         <td class="num">{{ $fila->horas_nocturnas ? $numero($fila->horas_nocturnas) : '' }}</td>
                                         <td class="num">{{ $fila->horas_festivas ? $numero($fila->horas_festivas) : '' }}</td>
+                                        <td class="num">{{ $fila->horas_extra_diurna ? $numero($fila->horas_extra_diurna) : '' }}</td>
+                                        <td class="num">{{ $fila->horas_extra_nocturna ? $numero($fila->horas_extra_nocturna) : '' }}</td>
                                         @foreach (['cesantias', 'intereses_cesantias', 'prima', 'anticipos', 'faltantes'] as $campo)
                                             <td class="num">{{ $valorOVacio($fila->{$campo}) }}</td>
                                         @endforeach
@@ -243,7 +251,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="14" class="text-center text-muted py-4">No hay empleados vinculados en el mes. Regístrelos en Empleados y use «Agregar empleados faltantes».</td>
+                                    <td colspan="16" class="text-center text-muted py-4">No hay empleados vinculados en el mes. Regístrelos en Empleados y use «Agregar empleados faltantes».</td>
                                 </tr>
                             @endforelse
                         </tbody>
@@ -254,6 +262,8 @@
                                     <td colspan="3"></td>
                                     <td class="num">{{ $numero($totales['horas_nocturnas']) }}</td>
                                     <td class="num">{{ $numero($totales['horas_festivas']) }}</td>
+                                    <td class="num">{{ $numero($totales['horas_extra_diurna']) }}</td>
+                                    <td class="num">{{ $numero($totales['horas_extra_nocturna']) }}</td>
                                     @foreach (['cesantias', 'intereses_cesantias', 'prima', 'anticipos', 'faltantes'] as $campo)
                                         <td class="num">{{ $valorOVacio($totales[$campo]) }}</td>
                                     @endforeach
@@ -311,53 +321,72 @@
                 </table>
             </div>
             <table class="table table-bordered table-sm nm-tabla" style="max-width: 36rem;" id="formas-pago-nomina">
-                <thead class="table-primary"><tr><th colspan="3">FORMAS DE PAGO</th></tr><tr><th>BANCO / EFECTIVO</th><th class="num">EMPLEADOS</th><th class="num">VALOR</th></tr></thead>
+                <thead class="table-primary"><tr><th colspan="2">FORMAS DE PAGO</th></tr><tr><th>BANCO / EFECTIVO</th><th class="num">VALOR</th></tr></thead>
                 <tbody>
-                    @foreach ($formaPago['medios'] as $medio)
-                        <tr><td>{{ $medio['medio'] }}</td><td class="num">{{ $medio['empleados'] }}</td><td class="num">{{ $dinero($medio['total']) }}</td></tr>
+                    @foreach ($pagosNomina['detalle'] as $pago)
+                        <tr><td>{{ $pago['medio'] }}</td><td class="num">{{ $dinero($pago['valor']) }}</td></tr>
                     @endforeach
                 </tbody>
-                <tfoot><tr class="fila-total"><td colspan="2">TOTAL NETO A PAGAR</td><td class="num">{{ $dinero($formaPago['total']) }}</td></tr></tfoot>
+                <tfoot><tr class="fila-total"><td>TOTAL NETO A PAGAR</td><td class="num">{{ $dinero($pagosNomina['total']) }}</td></tr></tfoot>
             </table>
-            <p class="small text-muted">Las formas de pago de cada empleado son para el enlace con el banco (PCE) y el abono al empleado; en el comprobante contable van en total por bancos y efectivo.</p>
+            <p class="small text-muted">La forma de pago se define en la pestaña Forma de pago (bancos de la empresa y/o efectivo) y es la que va al comprobante contable.</p>
         </div>
 
         {{-- FORMA DE PAGO --}}
         <div class="tab-pane fade" id="panel-pago" role="tabpanel" aria-labelledby="pestana-pago">
             <div class="row g-2 mb-3">
-                @foreach ($formaPago['medios'] as $medio)
+                @foreach ($pagosNomina['detalle'] as $pago)
                     <div class="col-sm-6 col-lg-3">
                         <div class="nm-pago">
-                            <div class="small text-muted text-uppercase"><i class="bi bi-{{ $medio['medio'] === 'Efectivo' ? 'cash-stack' : 'bank' }}" aria-hidden="true"></i> {{ $medio['medio'] }}</div>
-                            <div class="nm-pago-valor">{{ $dinero($medio['total']) }}</div>
-                            <div class="small text-muted">{{ $medio['empleados'] }} empleado(s)</div>
+                            <div class="small text-muted text-uppercase"><i class="bi bi-{{ $pago['efectivo'] ? 'cash-stack' : 'bank' }}" aria-hidden="true"></i> {{ $pago['medio'] }}</div>
+                            <div class="nm-pago-valor">{{ $dinero($pago['valor']) }}</div>
                         </div>
                     </div>
                 @endforeach
             </div>
             <div class="row g-3">
                 <div class="col-lg-6">
-                    <table class="table table-bordered table-sm nm-tabla">
+                    <table class="table table-bordered table-sm nm-tabla" id="forma-pago-empresa">
                         <thead class="table-primary">
-                            <tr><th colspan="3">FORMA DE PAGO DE LA PRESENTE NÓMINA</th></tr>
-                            <tr><th>BANCO / MEDIO</th><th class="num">EMPLEADOS</th><th class="num">TRANSFERENCIA / PAGO</th></tr>
+                            <tr><th colspan="2">FORMA DE PAGO DE LA PRESENTE NÓMINA</th></tr>
+                            <tr><th>BANCO / EFECTIVO</th><th class="num">VALOR</th></tr>
                         </thead>
                         <tbody>
-                            @foreach ($formaPago['medios'] as $medio)
-                                <tr><td>{{ $medio['medio'] }}</td><td class="num">{{ $medio['empleados'] }}</td><td class="num">{{ $dinero($medio['total']) }}</td></tr>
+                            @foreach ($pagosNomina['detalle'] as $pago)
+                                <tr><td>{{ $pago['medio'] }}</td><td class="num">{{ $dinero($pago['valor']) }}</td></tr>
                             @endforeach
                         </tbody>
                         <tfoot>
-                            <tr class="fila-total"><td colspan="2">TOTAL PAGOS</td><td class="num">{{ $dinero($formaPago['total']) }}</td></tr>
-                            <tr class="fila-subtotal"><td colspan="2">NETO A PAGAR DE LA NÓMINA</td><td class="num">{{ $dinero($formaPago['neto']) }}</td></tr>
+                            <tr class="fila-total"><td>TOTAL PAGOS</td><td class="num">{{ $dinero($pagosNomina['total']) }}</td></tr>
+                            <tr class="fila-subtotal"><td>NETO A PAGAR DE LA NÓMINA</td><td class="num">{{ $dinero($pagosNomina['neto']) }}</td></tr>
                             <tr>
-                                <td colspan="2" class="fw-bold">DIFERENCIA</td>
-                                <td class="num fw-bold {{ round($formaPago['diferencia'], 2) == 0.0 ? 'text-success' : 'text-danger' }}">
-                                    {{ $dinero($formaPago['diferencia']) }} {{ round($formaPago['diferencia'], 2) == 0.0 ? '✔ Cuadra' : '' }}
+                                <td class="fw-bold">DIFERENCIA</td>
+                                <td class="num fw-bold {{ round($pagosNomina['diferencia'], 2) == 0.0 ? 'text-success' : 'text-danger' }}">
+                                    {{ $dinero($pagosNomina['diferencia']) }} {{ round($pagosNomina['diferencia'], 2) == 0.0 ? '✔ Cuadra' : '' }}
                                 </td>
                             </tr>
                         </tfoot>
                     </table>
+                    @unless ($liquidacion->estaAnulada())
+                        <form method="POST" action="{{ route('nomina.nominas.forma-pago', $liquidacion) }}" class="nm-pagos d-print-none mb-2" id="form-forma-pago">
+                            @csrf
+                            @method('PUT')
+                            <div class="form-label small mb-1 fw-semibold">Bancos de la empresa y/o efectivo con su valor (el que va sin valor lleva el resto).</div>
+                            @include('nomina.partials.pagos', ['pagos' => $pagosNomina['pagos'], 'bancos' => $pagosNomina['bancos']])
+                            <button type="submit" class="btn btn-sm btn-primary ms-1"><i class="bi bi-save" aria-hidden="true"></i> Guardar forma de pago</button>
+                        </form>
+                        @error('pagos')
+                            <div class="text-danger small">{{ $message }}</div>
+                        @enderror
+                    @endunless
+                    <p class="small text-muted">
+                        @if ($pagosNomina['definida'])
+                            Forma de pago definida por el administrador: no depende de las cuentas de los empleados.
+                        @else
+                            Mientras no se guarde, se propone el efectivo de los empleados que cobran en efectivo y el resto al banco.
+                        @endif
+                        Se puede cambiar aunque la nómina esté cerrada y es la que va al comprobante contable (bancos y efectivo).
+                    </p>
                 </div>
                 <div class="col-lg-6">
                     @unless ($liquidacion->estaAnulada())
@@ -368,6 +397,7 @@
                     @endunless
                     <table class="table table-bordered table-sm nm-tabla">
                         <thead class="table-light">
+                            <tr><th colspan="4">ABONO A CADA EMPLEADO (ENLACE CON EL BANCO · PCE)</th></tr>
                             <tr><th>EMPLEADO</th><th>MEDIO</th><th>CUENTA</th><th class="num">NETO</th></tr>
                         </thead>
                         <tbody>
@@ -390,11 +420,16 @@
                                 </tr>
                             @endforeach
                         </tbody>
+                        <tfoot>
+                            @foreach ($formaPago['medios'] as $medio)
+                                <tr><td colspan="2" class="small">{{ $medio['medio'] }} · {{ $medio['empleados'] }} empleado(s)</td><td></td><td class="num small">{{ $dinero($medio['total']) }}</td></tr>
+                            @endforeach
+                        </tfoot>
                     </table>
                     @unless ($liquidacion->estaAnulada())
-                        <button type="submit" form="form-medios-pago" class="btn btn-sm btn-primary mb-2"><i class="bi bi-save" aria-hidden="true"></i> Guardar formas de pago</button>
+                        <button type="submit" form="form-medios-pago" class="btn btn-sm btn-outline-primary mb-2"><i class="bi bi-save" aria-hidden="true"></i> Guardar medios de los empleados</button>
                     @endunless
-                    <p class="small text-muted">Por defecto el medio de pago es el banco de la ficha del empleado. Se puede cambiar aquí aunque la nómina esté cerrada (cambios esporádicos): no cambia los valores, solo el comprobante contable (efectivo y bancos).</p>
+                    <p class="small text-muted">El medio de cada empleado (por defecto el banco de su ficha) sirve para el abono y el enlace con el banco; la forma de pago de la nómina (a la izquierda) es la de la empresa.</p>
                 </div>
             </div>
         </div>

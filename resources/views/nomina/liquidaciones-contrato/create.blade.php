@@ -63,6 +63,7 @@
                             <span class="small text-muted">· promedio de los últimos 12 meses liquidados, o sueldo + auxilio si no hay historial</span>
                         </div>
                     </div>
+                    @include('nomina.liquidaciones-contrato.base', ['detalleBase' => $detalleBase])
                     <div class="row g-3">
                         <div class="col-md-3">
                             <label for="fecha_retiro" class="form-label">Fecha de retiro</label>

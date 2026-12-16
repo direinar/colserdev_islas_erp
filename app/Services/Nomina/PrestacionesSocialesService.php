@@ -49,11 +49,11 @@ class PrestacionesSocialesService
     }
 
     /**
-     * Ingreso salarial del mes para promedios de prestaciones: básico, recargos y auxilio de transporte.
+     * Ingreso salarial del mes para promedios de prestaciones: básico, recargos, horas extra y auxilio de transporte.
      */
     public function ingresoSalarial(LiquidacionNominaEmpleado $fila): float
     {
-        return $fila->basico + $fila->recargo_nocturno + $fila->recargo_festivo + $fila->auxilio_transporte;
+        return $fila->basico + $fila->totalRecargos() + $fila->auxilio_transporte;
     }
 
     /**
@@ -136,7 +136,7 @@ class PrestacionesSocialesService
      * En término fijo las renovaciones no liquidan prestaciones: los días van desde el ingreso
      * (primer contrato), salvo que la ficha diga hasta cuándo se liquidaron las prestaciones.
      *
-     * @return list<array{empleado: Empleado, fecha_ingreso: ?CarbonInterface, prestaciones_desde: CarbonImmutable, termino_fijo: bool, dias: int,
+     * @return list<array{empleado: Empleado, fecha_ingreso: ?CarbonInterface, prestaciones_desde: CarbonImmutable, termino_fijo: bool, dias: int, dias_ausencia: int,
      *     meses: array<int, float>, total: float, promedio: float, prima: float, sin_historial: bool, ya_pagada: float, pendiente: float}>
      */
     public function primaSemestral(int $anio, int $semestre): array
@@ -151,7 +151,9 @@ class PrestacionesSocialesService
         return $this->empleadosVinculados($inicio, $fin)
             ->map(function (Empleado $empleado) use ($inicio, $fin, $ingresos, $pagada): array {
                 $desde = $this->desde($empleado, $inicio);
-                $dias = min(180, $this->dias360($desde, $this->hasta($empleado, $fin)));
+                $hasta = $this->hasta($empleado, $fin);
+                $ausente = $empleado->diasAusente($desde, $hasta);
+                $dias = max(0, min(180, $this->dias360($desde, $hasta)) - $ausente);
                 $meses = $ingresos[$empleado->id] ?? [];
                 $promedio = $this->promedio($meses, $empleado, $fin);
                 $prima = round($promedio * $dias / 360);
@@ -163,6 +165,7 @@ class PrestacionesSocialesService
                     'prestaciones_desde' => $desde,
                     'termino_fijo' => $empleado->tipo_contrato === 'fijo',
                     'dias' => $dias,
+                    'dias_ausencia' => $ausente,
                     'meses' => $meses,
                     'total' => array_sum($meses),
                     'promedio' => $promedio,
@@ -182,7 +185,7 @@ class PrestacionesSocialesService
      * vacaciones (causados menos disfrutados y pagados en dinero) × promedio ÷ 30. Prima: solo la
      * del segundo semestre que no se ha pagado.
      *
-     * @return list<array{empleado: Empleado, dias: int, meses: array<int, float>, total: float, promedio: float,
+     * @return list<array{empleado: Empleado, dias: int, dias_ausencia: int, meses: array<int, float>, total: float, promedio: float,
      *     cesantias: float, intereses: float, dias_vacaciones: float, vacaciones: float, prima_pendiente: float, sin_historial: bool}>
      */
     public function consolidacion(int $anio): array
@@ -194,7 +197,9 @@ class PrestacionesSocialesService
 
         return $this->empleadosVinculados($inicio, $fin)
             ->map(function (Empleado $empleado) use ($inicio, $fin, $ingresos, $primas): array {
-                $dias = min(360, $this->dias360($this->desde($empleado, $inicio), $this->hasta($empleado, $fin)));
+                $desde = $this->desde($empleado, $inicio);
+                $ausente = $empleado->diasAusente($desde, $this->hasta($empleado, $fin));
+                $dias = max(0, min(360, $this->dias360($desde, $this->hasta($empleado, $fin))) - $ausente);
                 $meses = $ingresos[$empleado->id] ?? [];
                 $promedio = $this->promedio($meses, $empleado, $fin);
                 $cesantias = round($promedio * $dias / 360);
@@ -203,6 +208,7 @@ class PrestacionesSocialesService
                 return [
                     'empleado' => $empleado,
                     'dias' => $dias,
+                    'dias_ausencia' => $ausente,
                     'meses' => $meses,
                     'total' => array_sum($meses),
                     'promedio' => $promedio,
@@ -233,8 +239,11 @@ class PrestacionesSocialesService
         $inicioAnio = $fechaRetiro->startOfYear();
         $inicioSemestre = $fechaRetiro->month <= 6 ? $inicioAnio : $inicioAnio->setMonth(7);
         $sancion = (int) ($pendientes['dias_sancion'] ?? 0);
-        $diasAnio = max(0, $this->dias360($this->desde($empleado, $inicioAnio), $fechaRetiro) - $sancion);
-        $diasSemestre = max(0, $this->dias360($this->desde($empleado, $inicioSemestre), $fechaRetiro) - $sancion);
+        // Incapacidades, suspensiones, permisos y licencias no remunerados registrados no cuentan como tiempo laborado.
+        $ausenteAnio = $empleado->diasAusente($this->desde($empleado, $inicioAnio), $fechaRetiro);
+        $ausenteSemestre = $empleado->diasAusente($this->desde($empleado, $inicioSemestre), $fechaRetiro);
+        $diasAnio = max(0, $this->dias360($this->desde($empleado, $inicioAnio), $fechaRetiro) - $sancion - $ausenteAnio);
+        $diasSemestre = max(0, $this->dias360($this->desde($empleado, $inicioSemestre), $fechaRetiro) - $sancion - $ausenteSemestre);
         $baseManual = isset($pendientes['salario_base']) && (float) $pendientes['salario_base'] > 0;
         $base = $baseManual ? (float) $pendientes['salario_base'] : $this->salarioBaseLiquidacion($empleado, $fechaRetiro);
         $diasVacaciones = $this->diasVacacionesPendientes($empleado, $fechaRetiro, $sancion);
@@ -254,6 +263,7 @@ class PrestacionesSocialesService
             'dias_semestre' => $diasSemestre,
             'dias_contrato' => $this->dias360($ingreso, $fechaRetiro),
             'dias_sancion' => $sancion,
+            'dias_ausencia' => $ausenteAnio,
             'dias_vacaciones' => round($diasVacaciones, 2),
             'sueldo_pendiente' => (float) ($pendientes['sueldo_pendiente'] ?? 0),
             'recargos_nocturnos' => (float) ($pendientes['recargos_nocturnos'] ?? 0),
@@ -277,14 +287,16 @@ class PrestacionesSocialesService
 
     /**
      * Días de vacaciones que se deben a una fecha según el libro de vacaciones: 15 por cada 360 días
-     * desde el ingreso (sin los días de sanción) menos los disfrutados y pagados en dinero.
+     * desde el ingreso (sin los días de sanción ni los de incapacidades, suspensiones y permisos no
+     * remunerados) menos los disfrutados y pagados en dinero.
      */
     public function diasVacacionesPendientes(Empleado $empleado, CarbonInterface $fecha, int $diasSancion = 0): float
     {
         if (! $empleado->fecha_ingreso) {
             return 0.0;
         }
-        $dias = max(0, $this->dias360(CarbonImmutable::parse($empleado->fecha_ingreso), CarbonImmutable::parse($fecha)) - $diasSancion);
+        $ingreso = CarbonImmutable::parse($empleado->fecha_ingreso);
+        $dias = max(0, $this->dias360($ingreso, CarbonImmutable::parse($fecha)) - $diasSancion - $empleado->diasAusente($ingreso, $fecha));
         $registros = $empleado->relationLoaded('vacaciones') ? $empleado->vacaciones : $empleado->vacaciones()->get();
         $tomados = (int) $registros->sum(fn ($registro): int => $registro->dias_disfrutados + $registro->dias_dinero);
 
@@ -297,21 +309,45 @@ class PrestacionesSocialesService
      */
     public function salarioBaseLiquidacion(Empleado $empleado, CarbonImmutable $hasta): float
     {
+        return $this->detalleBaseLiquidacion($empleado, $hasta)['promedio'];
+    }
+
+    /**
+     * Cifras que componen el salario base de liquidación: cada nómina cerrada de los últimos 12 meses
+     * con días trabajados (básico, recargos y horas extra, auxilio), su ingreso llevado a 30 días y el
+     * promedio. Un mes con pocos días (ingreso o retiro) se lleva a 30 días para no bajar el promedio.
+     *
+     * @return array{filas: list<array{nomina: string, nomina_id: int, dias: int, basico: float, recargos: float, auxilio: float, ingreso: float, a_30_dias: float}>, promedio: float, sin_historial: bool}
+     */
+    public function detalleBaseLiquidacion(Empleado $empleado, CarbonImmutable $hasta): array
+    {
         $filas = LiquidacionNominaEmpleado::query()
             ->with('liquidacion')
             ->where('empleado_id', $empleado->id)
+            ->where('dias_trabajados', '>', 0)
             ->whereHas('liquidacion', fn ($query) => $query->where('estado', LiquidacionNomina::ESTADO_APROBADA)
                 ->whereRaw('(anio * 12 + mes) <= ?', [$hasta->year * 12 + $hasta->month])
                 ->whereRaw('(anio * 12 + mes) > ?', [$hasta->year * 12 + $hasta->month - 12]))
             ->get()
-            // Un mes con pocos días (ingreso o retiro) se lleva a 30 días para no bajar el promedio.
-            ->filter(fn (LiquidacionNominaEmpleado $fila): bool => $fila->dias_trabajados > 0);
+            ->sortBy(fn (LiquidacionNominaEmpleado $fila): string => sprintf('%04d%02d%d', $fila->liquidacion->anio, $fila->liquidacion->mes, $fila->liquidacion->quincena ?? 0))
+            ->map(fn (LiquidacionNominaEmpleado $fila): array => [
+                'nomina' => $fila->liquidacion->titulo(),
+                'nomina_id' => $fila->liquidacion_id,
+                'dias' => $fila->dias_trabajados,
+                'basico' => $fila->basico,
+                'recargos' => $fila->totalRecargos(),
+                'auxilio' => $fila->auxilio_transporte,
+                'ingreso' => $this->ingresoSalarial($fila),
+                'a_30_dias' => $this->ingresoSalarial($fila) / $fila->dias_trabajados * 30,
+            ])
+            ->values()
+            ->all();
 
-        if ($filas->isEmpty()) {
-            return $this->salarioMasAuxilio($empleado, $hasta);
-        }
-
-        return (float) $filas->avg(fn (LiquidacionNominaEmpleado $fila): float => $this->ingresoSalarial($fila) / $fila->dias_trabajados * 30);
+        return [
+            'filas' => $filas,
+            'promedio' => $filas === [] ? $this->salarioMasAuxilio($empleado, $hasta) : array_sum(array_column($filas, 'a_30_dias')) / count($filas),
+            'sin_historial' => $filas === [],
+        ];
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Models\Nomina;
 
+use Carbon\CarbonInterface;
 use Database\Factories\Nomina\EmpleadoFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -115,6 +116,22 @@ class Empleado extends Model
     public function liquidacionesNomina(): HasMany
     {
         return $this->hasMany(LiquidacionNominaEmpleado::class);
+    }
+
+    public function ausencias(): HasMany
+    {
+        return $this->hasMany(Ausencia::class);
+    }
+
+    /**
+     * Días de incapacidades, suspensiones, permisos y licencias no remunerados entre dos fechas: no
+     * cuentan como tiempo laborado.
+     */
+    public function diasAusente(CarbonInterface $desde, CarbonInterface $hasta): int
+    {
+        $ausencias = $this->relationLoaded('ausencias') ? $this->ausencias : $this->ausencias()->get();
+
+        return (int) $ausencias->sum(fn (Ausencia $ausencia): int => $ausencia->diasEntre($desde, $hasta));
     }
 
     public function vacaciones(): HasMany

@@ -106,6 +106,8 @@
                     <tr class="seccion"><td colspan="5">SOBRESUELDOS</td></tr>
                     <tr><td>Recargo nocturno</td><td class="num">{{ $horas($fila->horas_nocturnas) }}</td><td></td><td class="num">{{ $parametros && $fila->recargo_nocturno ? $vacio($parametros->valorHoraRecargoNocturno()) : '' }}</td><td class="num">{{ $vacio($fila->recargo_nocturno) }}</td></tr>
                     <tr><td>Recargo dominical y festivo</td><td class="num">{{ $horas($fila->horas_festivas) }}</td><td></td><td class="num">{{ $parametros && $fila->recargo_festivo ? $vacio($parametros->valorHoraRecargoFestivo()) : '' }}</td><td class="num">{{ $vacio($fila->recargo_festivo) }}</td></tr>
+                    <tr><td>Horas extra diurnas</td><td class="num">{{ $horas($fila->horas_extra_diurna) }}</td><td></td><td class="num">{{ $parametros && $fila->extra_diurna ? $vacio($parametros->valorHoraExtraDiurna()) : '' }}</td><td class="num">{{ $vacio($fila->extra_diurna) }}</td></tr>
+                    <tr><td>Horas extra nocturnas</td><td class="num">{{ $horas($fila->horas_extra_nocturna) }}</td><td></td><td class="num">{{ $parametros && $fila->extra_nocturna ? $vacio($parametros->valorHoraExtraNocturna()) : '' }}</td><td class="num">{{ $vacio($fila->extra_nocturna) }}</td></tr>
                     <tr class="subtotal"><td colspan="4">Subtotal sobresueldos</td><td class="num">{{ $dinero($fila->totalRecargos()) }}</td></tr>
                     <tr class="total"><td colspan="4">TOTAL DEVENGADO</td><td class="num">{{ $dinero($fila->total_devengado) }}</td></tr>
                     <tr class="seccion"><td colspan="5">DEDUCCIONES</td></tr>

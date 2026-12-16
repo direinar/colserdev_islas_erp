@@ -76,7 +76,7 @@
                                 <div class="small text-muted">Término fijo · prestaciones desde {{ $fila['prestaciones_desde']->format('d/m/Y') }}</div>
                             @endif
                         </td>
-                        <td class="num">{{ $fila['dias'] }}</td>
+                        <td class="num">{{ $fila['dias'] }}@if ($fila['dias_ausencia'] ?? 0)<div class="small text-muted" title="Incapacidades, suspensiones y permisos no remunerados">−{{ $fila['dias_ausencia'] }} ausente</div>@endif</td>
                         @foreach ($mesesSemestre as $mes)
                             <td class="num">{{ isset($fila['meses'][$mes]) ? $dinero($fila['meses'][$mes]) : '' }}</td>
                         @endforeach

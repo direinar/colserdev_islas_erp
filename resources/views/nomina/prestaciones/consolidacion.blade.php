@@ -58,7 +58,7 @@
                         <td class="col-fija">{{ $fila['empleado']->nombre_completo }}
                             @if ($fila['sin_historial']) <span class="badge text-bg-info">SIN HISTORIAL</span> @endif
                         </td>
-                        <td class="num">{{ $fila['dias'] }}</td>
+                        <td class="num">{{ $fila['dias'] }}@if ($fila['dias_ausencia'] ?? 0)<div class="small text-muted" title="Incapacidades, suspensiones y permisos no remunerados">−{{ $fila['dias_ausencia'] }} ausente</div>@endif</td>
                         @foreach (range(1, 12) as $mes)
                             <td class="num">{{ isset($fila['meses'][$mes]) ? $dinero($fila['meses'][$mes]) : '' }}</td>
                         @endforeach

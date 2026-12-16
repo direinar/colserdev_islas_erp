@@ -48,6 +48,9 @@
             @if ($liquidacion->dias_sancion > 0)
                 <tr><th>DÍAS DE SANCIÓN DESCONTADOS</th><td>{{ $liquidacion->dias_sancion }}</td></tr>
             @endif
+            @if ($liquidacion->dias_ausencia > 0)
+                <tr><th>DÍAS DE INCAPACIDADES Y PERMISOS NO REMUNERADOS DESCONTADOS (AÑO)</th><td>{{ $liquidacion->dias_ausencia }}</td></tr>
+            @endif
             <tr><th>DÍAS DE VACACIONES PENDIENTES (LIBRO DE VACACIONES)</th><td>{{ number_format($liquidacion->dias_vacaciones, 2, ',', '.') }}</td></tr>
             <tr><th>SALARIO BASE DE LIQUIDACIÓN</th><td>{{ $dinero($liquidacion->salario_base) }}</td></tr>
         </table>

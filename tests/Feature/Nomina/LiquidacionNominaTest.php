@@ -8,6 +8,7 @@ use App\Models\Nomina\PlanillaTurno;
 use App\Models\Nomina\Turno;
 use App\Models\User;
 use App\Services\Nomina\PlanillaTurnosService;
+use Carbon\CarbonImmutable;
 
 beforeEach(function () {
     $this->admin = User::factory()->create(['role' => User::ROLE_ADMINISTRADOR, 'name' => 'GERMAN ADMIN']);
@@ -158,4 +159,39 @@ test('la nomina del mes es solo para los roles de nomina y las cuentas contables
     $this->actingAs($this->admin)->get(route('informes.cuentas-contables.index', ['pestana' => 'nomina']))->assertOk()
         ->assertSee('Aportes parafiscales')->assertSee('510568');
     $this->actingAs($this->admin)->put(route('nomina.cuentas-contables.update'), ['cuentas' => [$bancos->id => '11-AB']])->assertSessionHasErrors('cuentas.'.$bancos->id);
+});
+
+test('paga como horas extra el exceso de la jornada semanal de la planilla', function () {
+    ParametroLiquidacion::factory()->create();
+    $dia = Turno::factory()->create(['nombre' => '6AM-2PM', 'hora_inicio' => '06:00', 'hora_fin' => '14:00']);
+    $noche = Turno::factory()->create(['nombre' => '10PM-6AM', 'hora_inicio' => '22:00', 'hora_fin' => '06:00']);
+    $rosa = Empleado::factory()->create(['nombre_corto' => 'ROSA', 'fecha_ingreso' => '2024-03-01']);
+    $planilla = PlanillaTurno::factory()->create(['anio' => 2026, 'mes' => 11]);
+
+    // Semana del domingo 1 al sábado 7 de noviembre: 6 días de 8 horas y la noche del sábado = 56 horas, 14 sobre las 42.
+    app(PlanillaTurnosService::class)->guardar($planilla, [$rosa->id => [
+        '2026-11-01' => $dia->id, '2026-11-02' => $dia->id, '2026-11-03' => $dia->id, '2026-11-04' => $dia->id,
+        '2026-11-05' => $dia->id, '2026-11-06' => $dia->id, '2026-11-07' => $noche->id,
+    ]]);
+    expect(app(PlanillaTurnosService::class)->horasExtra($planilla, CarbonImmutable::parse('2026-11-01'), CarbonImmutable::parse('2026-11-30')))
+        ->toBe([$rosa->id => ['horas_extra_diurna' => 6.0, 'horas_extra_nocturna' => 8.0]]);
+
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11])->assertSessionHasNoErrors();
+    $liquidacion = LiquidacionNomina::sole();
+    $fila = $liquidacion->empleados()->sole();
+
+    // La noche del sábado ya se paga como extra nocturna (175 %): no queda también como recargo nocturno.
+    expect($fila->only(['horas_extra_diurna', 'horas_extra_nocturna', 'horas_nocturnas', 'extra_diurna', 'extra_nocturna']))->toBe([
+        'horas_extra_diurna' => 6.0, 'horas_extra_nocturna' => 8.0, 'horas_nocturnas' => 0.0,
+        'extra_diurna' => round(6 * 7959 * 1.25), 'extra_nocturna' => round(8 * 7959 * 1.75),
+    ])->and($fila->base_aportes)->toBe($fila->basico + $fila->recargo_festivo + $fila->extra_diurna + $fila->extra_nocturna);
+
+    $this->actingAs($this->admin)->get(route('nomina.nominas.show', $liquidacion))->assertOk()->assertSee('HORAS EXTRA DIURNAS (25%)');
+    $this->actingAs($this->admin)->get(route('nomina.nominas.desprendibles', $liquidacion))->assertOk()->assertSee('Horas extra nocturnas');
+
+    // También se digitan a mano.
+    $this->actingAs($this->admin)->put(route('nomina.nominas.update', $liquidacion), [
+        'filas' => [$fila->id => ['dias_trabajados' => 30, 'horas_extra_diurna' => 2, 'horas_extra_nocturna' => 0, 'medio_pago' => $fila->medio_pago]],
+    ])->assertSessionHasNoErrors();
+    expect($fila->fresh()->extra_diurna)->toBe(round(2 * 7959 * 1.25))->and($fila->fresh()->extra_nocturna)->toBe(0.0);
 });

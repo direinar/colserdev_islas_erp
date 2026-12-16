@@ -22,6 +22,10 @@
             </div>
         </div>
 
+        <div class="mt-3">
+            @include('nomina.liquidaciones-contrato.base', ['detalleBase' => $detalleBase, 'manual' => $liquidacion->base_manual ? (float) $liquidacion->salario_base : null])
+        </div>
+
         <div class="mt-4 d-print-none">
             @include('nomina.partials.comprobante', ['comprobante' => $comprobante])
         </div>

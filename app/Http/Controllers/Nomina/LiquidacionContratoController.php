@@ -39,7 +39,8 @@ class LiquidacionContratoController extends Controller
             'empleados' => $empleados,
             'empleado' => $empleado,
             'motivos' => self::motivos(),
-            'baseSugerida' => $empleado ? $this->prestaciones->salarioBaseLiquidacion($empleado, CarbonImmutable::parse($request->input('fecha_retiro', now()->toDateString()))) : null,
+            'detalleBase' => $detalleBase = $empleado ? $this->prestaciones->detalleBaseLiquidacion($empleado, CarbonImmutable::parse($request->input('fecha_retiro', now()->toDateString()))) : null,
+            'baseSugerida' => $detalleBase['promedio'] ?? null,
             'vacacionesLibro' => $empleado ? $this->prestaciones->diasVacacionesPendientes($empleado, $empleado->fecha_retiro ?? now()) : null,
             'prestacionesDesde' => $empleado?->prestaciones_liquidadas_hasta,
         ]);
@@ -91,7 +92,8 @@ class LiquidacionContratoController extends Controller
             'empleado' => $empleado,
             'liquidacion' => $liquidacion,
             'motivos' => self::motivos(),
-            'baseSugerida' => $this->prestaciones->salarioBaseLiquidacion($empleado, CarbonImmutable::parse($liquidacion->fecha_retiro)),
+            'detalleBase' => $detalleBase = $this->prestaciones->detalleBaseLiquidacion($empleado, CarbonImmutable::parse($liquidacion->fecha_retiro)),
+            'baseSugerida' => $detalleBase['promedio'],
             'vacacionesLibro' => $this->prestaciones->diasVacacionesPendientes($empleado, $liquidacion->fecha_retiro),
             'prestacionesDesde' => $empleado->prestaciones_liquidadas_hasta,
         ]);
@@ -129,7 +131,9 @@ class LiquidacionContratoController extends Controller
                 ->download('liquidacion-contrato-'.Str::slug($liquidacion->empleado->nombre_completo).'.pdf');
         }
 
-        return view('nomina.liquidaciones-contrato.show', $datos + ['comprobante' => $comprobantes->generar('liquidacion_contrato', $liquidacion)]);
+        return view('nomina.liquidaciones-contrato.show', $datos + ['comprobante' => $comprobantes->generar('liquidacion_contrato', $liquidacion),
+            'detalleBase' => $this->prestaciones->detalleBaseLiquidacion($liquidacion->empleado, CarbonImmutable::parse($liquidacion->fecha_retiro)),
+        ]);
     }
 
     public function destroy(LiquidacionContrato $liquidacion): RedirectResponse

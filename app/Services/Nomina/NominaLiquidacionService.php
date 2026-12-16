@@ -86,7 +86,7 @@ class NominaLiquidacionService
 
     /**
      * Días a liquidar sobre base 30: el periodo completo (30 el mes, 15 la quincena), o desde el
-     * ingreso / hasta el retiro.
+     * ingreso / hasta el retiro, menos los días de incapacidades, suspensiones y permisos no remunerados.
      */
     public function diasSugeridos(Empleado $empleado, LiquidacionNomina $liquidacion): int
     {
@@ -95,22 +95,24 @@ class NominaLiquidacionService
         $desde = $empleado->fecha_ingreso && $empleado->fecha_ingreso->gt($inicio) ? CarbonImmutable::parse($empleado->fecha_ingreso) : $inicio;
         $hasta = ! $empleado->activo && $empleado->fecha_retiro && $empleado->fecha_retiro->lt($fin) ? CarbonImmutable::parse($empleado->fecha_retiro) : $fin;
 
-        if ($desde->equalTo($inicio) && $hasta->equalTo($fin)) {
-            return $liquidacion->diasDelPeriodo();
-        }
         if ($hasta->lt($desde)) {
             return 0;
+        }
+        $ausente = $empleado->diasAusente($desde, $hasta);
+
+        if ($desde->equalTo($inicio) && $hasta->equalTo($fin)) {
+            return max(0, $liquidacion->diasDelPeriodo() - $ausente);
         }
 
         // El último día del mes cuenta como el 30; el de la primera quincena es el 15.
         $diaFinal = $hasta->equalTo($fin) ? ($fin->day <= 15 ? 15 : 30) : min(30, $hasta->day);
 
-        return max(0, $diaFinal - min(30, $desde->day) + 1);
+        return max(0, $diaFinal - min(30, $desde->day) + 1 - $ausente);
     }
 
     /**
-     * Toma las horas nocturnas y festivas de la planilla de turnos del mes: todas en la nómina del mes,
-     * o las de los días de la quincena.
+     * Toma de la planilla de turnos del mes las horas nocturnas y festivas (todas en la nómina del mes,
+     * o las de los días de la quincena) y las horas extra por exceso de la jornada semanal.
      *
      * @return bool Si existe la planilla del mes.
      */
@@ -123,12 +125,18 @@ class NominaLiquidacionService
         }
 
         $resumen = $this->planillas->horasEntre($planilla, $liquidacion->inicioDelPeriodo(), $liquidacion->finDelPeriodo());
+        $extras = $this->planillas->horasExtra($planilla, $liquidacion->inicioDelPeriodo(), $liquidacion->finDelPeriodo());
 
         foreach ($liquidacion->empleados()->get() as $fila) {
             $horas = $resumen[$fila->empleado_id] ?? null;
+            $extra = $fila->aplica_recargos ? ($extras[$fila->empleado_id] ?? null) : null;
+            $extraNocturna = $extra['horas_extra_nocturna'] ?? 0;
             $fila->fill([
-                'horas_nocturnas' => $fila->aplica_recargos && $horas ? round($horas['horas_nocturnas'], 2) : 0,
+                // La hora extra nocturna ya paga lo nocturno: no se cobra también como recargo.
+                'horas_nocturnas' => $fila->aplica_recargos && $horas ? max(0, round($horas['horas_nocturnas'] - $extraNocturna, 2)) : 0,
                 'horas_festivas' => $fila->aplica_recargos && $horas ? round($horas['horas_festivas'], 2) : 0,
+                'horas_extra_diurna' => $extra['horas_extra_diurna'] ?? 0,
+                'horas_extra_nocturna' => $extraNocturna,
             ]);
             $fila->fill($this->calcular($fila, $liquidacion->parametros, $liquidacion->esDeSueldos()))->save();
         }
@@ -173,7 +181,9 @@ class NominaLiquidacionService
         $vacaciones = $pesos($salarioDia * ($fila->dias_vacaciones_disfrutadas + $fila->dias_vacaciones_dinero));
         $recargoNocturno = $fila->aplica_recargos ? $pesos($fila->horas_nocturnas * $parametros->valorHoraRecargoNocturno()) : 0.0;
         $recargoFestivo = $fila->aplica_recargos ? $pesos($fila->horas_festivas * $parametros->valorHoraRecargoFestivo()) : 0.0;
-        $baseAportes = $basico + $vacaciones + $recargoNocturno + $recargoFestivo;
+        $extraDiurna = $pesos($fila->horas_extra_diurna * $parametros->valorHoraExtraDiurna());
+        $extraNocturna = $pesos($fila->horas_extra_nocturna * $parametros->valorHoraExtraNocturna());
+        $baseAportes = $basico + $vacaciones + $recargoNocturno + $recargoFestivo + $extraDiurna + $extraNocturna;
         $auxilio = $fila->recibe_auxilio_transporte ? $pesos((float) $parametros->auxilio_transporte / 30 * $fila->dias_trabajados) : 0.0;
         $devengado = $baseAportes + $auxilio + $fila->cesantias + $fila->intereses_cesantias + $fila->prima;
 
@@ -201,6 +211,8 @@ class NominaLiquidacionService
             'vacaciones' => $vacaciones,
             'recargo_nocturno' => $recargoNocturno,
             'recargo_festivo' => $recargoFestivo,
+            'extra_diurna' => $extraDiurna,
+            'extra_nocturna' => $extraNocturna,
             'base_aportes' => $baseAportes,
             'auxilio_transporte' => $auxilio,
             'total_devengado' => $devengado,
@@ -223,7 +235,7 @@ class NominaLiquidacionService
     public function totales(LiquidacionNomina $liquidacion): array
     {
         $filas = $liquidacion->relationLoaded('empleados') ? $liquidacion->empleados : $liquidacion->empleados()->get();
-        $campos = [...LiquidacionNominaEmpleado::CALCULADOS, 'cesantias', 'intereses_cesantias', 'prima', 'anticipos', 'faltantes', 'horas_nocturnas', 'horas_festivas'];
+        $campos = [...LiquidacionNominaEmpleado::CALCULADOS, 'cesantias', 'intereses_cesantias', 'prima', 'anticipos', 'faltantes', 'horas_nocturnas', 'horas_festivas', 'horas_extra_diurna', 'horas_extra_nocturna'];
 
         return collect($campos)->mapWithKeys(fn (string $campo): array => [$campo => (float) $filas->sum($campo)])->all();
     }
@@ -276,6 +288,9 @@ class NominaLiquidacionService
             }
             if (! $fila->medio_pago) {
                 $alertas[] = $nombre.': sin medio de pago.';
+            }
+            if ($liquidacion->esDeSueldos() && ($ausente = $fila->empleado->diasAusente($liquidacion->inicioDelPeriodo(), $liquidacion->finDelPeriodo())) > 0) {
+                $alertas[] = $nombre.': '.$ausente.' día(s) de incapacidad, suspensión o permiso no remunerado en el periodo; revise que los días liquidados los descuenten.';
             }
         }
 

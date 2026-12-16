@@ -38,6 +38,7 @@ use App\Http\Controllers\InventarioSaldoInicialController;
 use App\Http\Controllers\LecturaElectronicaController;
 use App\Http\Controllers\LubricantController;
 use App\Http\Controllers\Nomina\AcumuladoNominaController;
+use App\Http\Controllers\Nomina\AusenciaController;
 use App\Http\Controllers\Nomina\CertificacionLaboralController;
 use App\Http\Controllers\Nomina\ComprobanteNominaController;
 use App\Http\Controllers\Nomina\CuentaContableNominaController;
@@ -61,6 +62,9 @@ use App\Services\Nomina\ComprobantesNominaService;
 use Illuminate\Support\Facades\Route;
 
 Route::redirect('/', '/dashboard')->name('home');
+
+// Planilla de turnos compartida con los empleados: enlace firmado y con vencimiento, sin iniciar sesión.
+Route::get('planilla-de-turnos/{planilla}', [PlanillaTurnoController::class, 'compartida'])->middleware('signed')->name('planillas-turnos.compartida');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     $administracion = 'role:'.implode(',', User::rolesAdministrativos());
@@ -423,6 +427,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::resource('planillas-turnos', PlanillaTurnoController::class)->except(['create']);
 
             // Nómina del mes: novedades, liquidación, forma de pago, contabilización y desprendibles.
+            Route::get('nominas/acumulada', [LiquidacionNominaController::class, 'acumulada'])->name('nominas.acumulada');
             Route::post('nominas/{nomina}/recargos', [LiquidacionNominaController::class, 'recargos'])->name('nominas.recargos');
             Route::post('nominas/{nomina}/empleados', [LiquidacionNominaController::class, 'sincronizar'])->name('nominas.sincronizar');
             Route::delete('nominas/{nomina}/empleados/{fila}', [LiquidacionNominaController::class, 'quitarEmpleado'])->name('nominas.quitar-empleado');
@@ -430,6 +435,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::patch('nominas/{nomina}/reabrir', [LiquidacionNominaController::class, 'reabrir'])->name('nominas.reabrir');
             Route::patch('nominas/{nomina}/anular', [LiquidacionNominaController::class, 'anular'])->name('nominas.anular');
             Route::patch('nominas/{nomina}/medios-pago', [LiquidacionNominaController::class, 'mediosPago'])->name('nominas.medios-pago');
+            Route::put('nominas/{nomina}/forma-pago', [ComprobanteNominaController::class, 'formaDePago'])->name('nominas.forma-pago');
             Route::get('nominas/{nomina}/desprendibles', [LiquidacionNominaController::class, 'desprendibles'])->name('nominas.desprendibles');
             Route::get('nominas/{nomina}/desprendibles/pdf', [LiquidacionNominaController::class, 'desprendiblesPdf'])->name('nominas.desprendibles.pdf');
             Route::resource('nominas', LiquidacionNominaController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
@@ -456,6 +462,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
             Route::get('vacaciones/{empleado}', [VacacionController::class, 'show'])->name('vacaciones.show');
             Route::post('vacaciones/{empleado}', [VacacionController::class, 'store'])->name('vacaciones.store');
             Route::delete('vacaciones/{empleado}/{vacacion}', [VacacionController::class, 'destroy'])->name('vacaciones.destroy');
+            Route::get('ausencias', [AusenciaController::class, 'index'])->name('ausencias.index');
+            Route::post('ausencias', [AusenciaController::class, 'store'])->name('ausencias.store');
+            Route::delete('ausencias/{ausencia}', [AusenciaController::class, 'destroy'])->name('ausencias.destroy');
             Route::get('dotaciones', [DotacionController::class, 'index'])->name('dotaciones.index');
             Route::post('dotaciones', [DotacionController::class, 'store'])->name('dotaciones.store');
             Route::delete('dotaciones/{dotacion}', [DotacionController::class, 'destroy'])->name('dotaciones.destroy');

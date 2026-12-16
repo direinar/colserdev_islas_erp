@@ -15,7 +15,7 @@ class LiquidacionNominaEmpleado extends Model
      * Valores que calcula NominaLiquidacionService::calcular().
      */
     public const CALCULADOS = [
-        'basico', 'vacaciones', 'recargo_nocturno', 'recargo_festivo', 'base_aportes', 'auxilio_transporte',
+        'basico', 'vacaciones', 'recargo_nocturno', 'recargo_festivo', 'extra_diurna', 'extra_nocturna', 'base_aportes', 'auxilio_transporte',
         'total_devengado', 'salud', 'pension', 'total_deducciones', 'neto_pagar',
         'aporte_pension', 'aporte_salud', 'aporte_riesgos', 'aporte_caja',
         'provision_cesantias', 'provision_intereses', 'provision_vacaciones', 'provision_prima', 'costo_total',
@@ -26,7 +26,7 @@ class LiquidacionNominaEmpleado extends Model
      */
     public const NOVEDADES = [
         'dias_trabajados', 'dias_vacaciones_disfrutadas', 'dias_vacaciones_dinero', 'horas_nocturnas', 'horas_festivas',
-        'cesantias', 'intereses_cesantias', 'prima', 'anticipos', 'faltantes', 'medio_pago', 'observaciones',
+        'horas_extra_diurna', 'horas_extra_nocturna', 'cesantias', 'intereses_cesantias', 'prima', 'anticipos', 'faltantes', 'medio_pago', 'observaciones',
     ];
 
     protected $table = 'nomina_liquidacion_empleados';
@@ -46,6 +46,8 @@ class LiquidacionNominaEmpleado extends Model
         'dias_vacaciones_dinero' => 'integer',
         'horas_nocturnas' => 'float',
         'horas_festivas' => 'float',
+        'horas_extra_diurna' => 'float',
+        'horas_extra_nocturna' => 'float',
         'cesantias' => 'float',
         'intereses_cesantias' => 'float',
         'prima' => 'float',
@@ -55,6 +57,8 @@ class LiquidacionNominaEmpleado extends Model
         'vacaciones' => 'float',
         'recargo_nocturno' => 'float',
         'recargo_festivo' => 'float',
+        'extra_diurna' => 'float',
+        'extra_nocturna' => 'float',
         'base_aportes' => 'float',
         'auxilio_transporte' => 'float',
         'total_devengado' => 'float',
@@ -91,7 +95,7 @@ class LiquidacionNominaEmpleado extends Model
 
     public function totalRecargos(): float
     {
-        return $this->recargo_nocturno + $this->recargo_festivo;
+        return $this->recargo_nocturno + $this->recargo_festivo + $this->extra_diurna + $this->extra_nocturna;
     }
 
     public function totalAportes(): float

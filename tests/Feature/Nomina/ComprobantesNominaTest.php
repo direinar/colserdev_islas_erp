@@ -10,6 +10,7 @@ use App\Models\Nomina\PlanillaTurno;
 use App\Models\Nomina\Turno;
 use App\Models\User;
 use App\Services\Nomina\ComprobantesNominaService;
+use App\Services\Nomina\NominaLiquidacionService;
 use App\Services\Nomina\PlanillaTurnosService;
 use App\Services\Nomina\PrestacionesSocialesService;
 
@@ -209,4 +210,68 @@ test('el neto del comprobante se paga con varios bancos, varios pagos del mismo 
     $this->actingAs($this->admin)->post(route('nomina.comprobantes.guardar', ['parafiscales', $liquidacion->id]), [
         'pagos' => [['medio' => (string) $davivienda->id, 'valor' => ''], ['medio' => (string) $bbva->id, 'valor' => '']],
     ])->assertSessionHasErrors('pagos');
+});
+
+test('la forma de pago de la nomina la define el administrador con bancos y efectivo sin depender de los empleados', function () {
+    CuentaContableNomina::query()->where('concepto', 'efectivo')->update(['cuenta' => '11050501']);
+    $davivienda = Banco::query()->create(['name' => 'Davivienda', 'cuenta_contable' => '11100501']);
+    $bbva = Banco::query()->create(['name' => 'BBVA', 'cuenta_contable' => '11100502']);
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11]);
+    $liquidacion = LiquidacionNomina::sole();
+    $this->actingAs($this->admin)->patch(route('nomina.nominas.aprobar', $liquidacion));
+    $maria = $liquidacion->empleados()->whereRelation('empleado', 'nombre_corto', 'MARIA')->sole();
+    $maria->update(['medio_pago' => 'Efectivo']);
+    $neto = (float) $liquidacion->empleados()->sum('neto_pagar');
+    $servicio = app(ComprobantesNominaService::class);
+
+    // Sin definirla se propone el efectivo de los empleados que cobran en efectivo.
+    expect($servicio->formaDePago($liquidacion)['pagos'][0])->toBe(['medio' => 'efectivo', 'valor' => round($maria->neto_pagar)]);
+
+    $this->actingAs($this->admin)->put(route('nomina.nominas.forma-pago', $liquidacion), [
+        'pagos' => [['medio' => 'efectivo', 'valor' => 300000], ['medio' => (string) $davivienda->id, 'valor' => 1000000], ['medio' => (string) $bbva->id, 'valor' => '']],
+    ])->assertSessionHasNoErrors()->assertSessionHas('success');
+
+    $forma = $servicio->formaDePago($liquidacion);
+    expect($forma['definida'])->toBeTrue()
+        ->and(collect($forma['detalle'])->map(fn (array $pago): array => [$pago['medio'], $pago['valor']])->all())->toBe([
+            ['Efectivo (caja)', 300000.0], ['DAVIVIENDA', 1000000.0], ['BBVA', $neto - 1300000],
+        ])
+        ->and($forma['diferencia'])->toBe(0.0);
+    $comprobante = $servicio->generar('nomina', $liquidacion);
+    expect(collect($comprobante['lineas'])->firstWhere('clave', 'neto_efectivo'))->toBeNull()
+        ->and($comprobante['debito'])->toBe($comprobante['credito']);
+
+    $this->actingAs($this->admin)->get(route('nomina.nominas.show', $liquidacion))->assertOk()->assertSee('Guardar forma de pago')->assertSee('Forma de pago definida por el administrador');
+
+    // Solo un pago sin valor, y nada en una nómina anulada.
+    $this->actingAs($this->admin)->put(route('nomina.nominas.forma-pago', $liquidacion), [
+        'pagos' => [['medio' => (string) $davivienda->id, 'valor' => ''], ['medio' => (string) $bbva->id, 'valor' => '']],
+    ])->assertSessionHasErrors('pagos');
+    $liquidacion->update(['estado' => LiquidacionNomina::ESTADO_ANULADA]);
+    $this->actingAs($this->admin)->put(route('nomina.nominas.forma-pago', $liquidacion), ['pagos' => [['medio' => 'efectivo', 'valor' => '']]])
+        ->assertSessionHas('error');
+});
+
+test('acumula dos nominas del mes en una con su forma de pago y contabilidad', function () {
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11, 'tipo' => 'quincena', 'quincena' => 1]);
+    $this->actingAs($this->admin)->post(route('nomina.nominas.store'), ['anio' => 2026, 'mes' => 11, 'tipo' => 'quincena', 'quincena' => 2]);
+    [$primera, $segunda] = LiquidacionNomina::query()->orderBy('id')->get()->all();
+
+    $respuesta = $this->actingAs($this->admin)->get(route('nomina.nominas.acumulada', ['ids' => [$primera->id, $segunda->id]]))
+        ->assertOk()->assertSee('Nómina acumulada')->assertSee('COMPROBANTE CONTABLE DE LA NÓMINA ACUMULADA');
+    $neto = (float) $primera->empleados()->sum('neto_pagar') + (float) $segunda->empleados()->sum('neto_pagar');
+    $comprobantes = collect($respuesta->viewData('comprobantes'))->keyBy('tipo');
+
+    expect($respuesta->viewData('empleados'))->toHaveCount(2)
+        ->and($respuesta->viewData('empleados')->sum('neto'))->toBe($neto)
+        ->and($respuesta->viewData('formaPago')['neto'])->toBe($neto)
+        ->and($comprobantes->keys()->all())->toBe(['nomina', 'parafiscales', 'provision'])
+        ->and($comprobantes['nomina']['debito'])->toBe($comprobantes['nomina']['credito'])
+        ->and(collect($comprobantes['nomina']['lineas'])->contains(fn (array $linea): bool => str_contains($linea['concepto'], 'NÓMINAS No. '.$primera->id.' Y '.$segunda->id)))->toBeTrue();
+
+    // Una sola nómina o de meses distintos no se acumula.
+    $this->actingAs($this->admin)->get(route('nomina.nominas.acumulada', ['ids' => [$primera->id]]))->assertSessionHasErrors('ids');
+    $diciembre = app(NominaLiquidacionService::class)->crear(2026, 12);
+    $this->actingAs($this->admin)->get(route('nomina.nominas.acumulada', ['ids' => [$primera->id, $diciembre->id]]))
+        ->assertRedirect(route('nomina.nominas.index'))->assertSessionHas('error', 'Solo se acumulan nóminas del mismo mes.');
 });

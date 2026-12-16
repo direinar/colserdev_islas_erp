@@ -479,6 +479,7 @@
                                 <ul class="dropdown-menu">
                                     <li><a class="dropdown-item" href="{{ route('nomina.vacaciones.index') }}">Vacaciones</a></li>
                                     <li><a class="dropdown-item" href="{{ route('nomina.dotaciones.index') }}">Dotación</a></li>
+                                    <li><a class="dropdown-item" href="{{ route('nomina.ausencias.index') }}">Incapacidades y permisos</a></li>
                                 </ul>
                             </li>
                             <li class="nav-item dropdown">

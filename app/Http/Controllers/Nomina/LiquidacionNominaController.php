@@ -25,6 +25,50 @@ class LiquidacionNominaController extends Controller
 {
     public function __construct(private NominaLiquidacionService $nomina, private ComprobantesNominaService $comprobantes) {}
 
+    /**
+     * Nómina acumulada: dos o más nóminas del mismo mes en una (las quincenas, o la del mes con una de
+     * prestaciones): neto de cada empleado, forma de pago y comprobantes contables sumados.
+     */
+    public function acumulada(Request $request): View|RedirectResponse
+    {
+        $validated = $request->validate([
+            'ids' => ['required', 'array', 'min:2'],
+            'ids.*' => ['integer', 'exists:nomina_liquidaciones,id'],
+        ], [
+            'ids.required' => 'Marque al menos dos nóminas para acumular.',
+            'ids.min' => 'Marque al menos dos nóminas para acumular.',
+        ]);
+        $liquidaciones = LiquidacionNomina::query()->with(['empleados.empleado', 'parametros'])
+            ->whereIn('id', $validated['ids'])->orderBy('id')->get();
+
+        if ($liquidaciones->contains(fn (LiquidacionNomina $liquidacion): bool => $liquidacion->estaAnulada())) {
+            return redirect()->route('nomina.nominas.index')->with('error', 'Una nómina anulada no se acumula.');
+        }
+        if ($liquidaciones->unique(fn (LiquidacionNomina $liquidacion): string => $liquidacion->anio.'-'.$liquidacion->mes)->count() > 1) {
+            return redirect()->route('nomina.nominas.index')->with('error', 'Solo se acumulan nóminas del mismo mes.');
+        }
+
+        $empleados = $liquidaciones->flatMap(fn (LiquidacionNomina $liquidacion): Collection => $liquidacion->empleados)
+            ->groupBy('empleado_id')
+            ->map(fn (Collection $filas): array => [
+                'empleado' => $filas->first()->empleado,
+                'netos' => $filas->mapWithKeys(fn (LiquidacionNominaEmpleado $fila): array => [$fila->liquidacion_id => $fila->neto_pagar])->all(),
+                'devengado' => (float) $filas->sum('total_devengado'),
+                'deducciones' => (float) $filas->sum('total_deducciones'),
+                'neto' => (float) $filas->sum('neto_pagar'),
+                'medio_pago' => $filas->last()->medio_pago,
+            ])
+            ->sortBy(fn (array $fila): string => $fila['empleado']->nombreParaNomina())
+            ->values();
+
+        return view('nomina.liquidaciones.acumulada', [
+            'liquidaciones' => $liquidaciones,
+            'empleados' => $empleados,
+            'formaPago' => $this->comprobantes->formaDePagoAcumulada($liquidaciones),
+            'comprobantes' => $this->comprobantes->acumulados($liquidaciones),
+        ]);
+    }
+
     public function index(): View
     {
         $liquidaciones = LiquidacionNomina::query()
@@ -78,6 +122,7 @@ class LiquidacionNominaController extends Controller
             'liquidacion' => $nomina,
             'totales' => $this->nomina->totales($nomina),
             'formaPago' => $this->nomina->formaPago($nomina),
+            'pagosNomina' => $this->comprobantes->formaDePago($nomina),
             'comprobantes' => collect($this->comprobantes->tiposDeNomina($nomina))->mapWithKeys(fn (string $tipo): array => [$tipo => $this->comprobantes->generar($tipo, $nomina)])->all(),
             'parafiscales' => $nomina->esDeSueldos() ? $this->comprobantes->parafiscalesAPagar($nomina) : null,
             'alertas' => $this->nomina->alertas($nomina),
@@ -102,6 +147,8 @@ class LiquidacionNominaController extends Controller
             'filas.*.dias_vacaciones_dinero' => ['nullable', 'integer', 'min:0', 'max:90'],
             'filas.*.horas_nocturnas' => ['nullable', 'numeric', 'min:0', 'max:400'],
             'filas.*.horas_festivas' => ['nullable', 'numeric', 'min:0', 'max:400'],
+            'filas.*.horas_extra_diurna' => ['nullable', 'numeric', 'min:0', 'max:200'],
+            'filas.*.horas_extra_nocturna' => ['nullable', 'numeric', 'min:0', 'max:200'],
             'filas.*.cesantias' => ['nullable', 'numeric', 'min:0'],
             'filas.*.intereses_cesantias' => ['nullable', 'numeric', 'min:0'],
             'filas.*.prima' => ['nullable', 'numeric', 'min:0'],
